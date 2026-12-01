@@ -15,6 +15,8 @@ from rich.table import Table
 from open_vivid_dub import __version__
 from open_vivid_dub.atoms.ingest import ingest as run_ingest
 from open_vivid_dub.atoms.ingest import verify_ingest
+from open_vivid_dub.atoms.separate import separate as run_separate
+from open_vivid_dub.atoms.separate import verify_separate
 from open_vivid_dub.bench.importers import import_bovtext, import_bstc, import_ch_sims
 from open_vivid_dub.bench.l2_fetcher import L2_SOURCES, fetch_l2_sources
 from open_vivid_dub.bench.loader import discover_cases
@@ -23,6 +25,7 @@ from open_vivid_dub.bench.synthesizer import create_synthetic_video
 from open_vivid_dub.bench.tiers import TierName, fetch_tier
 from open_vivid_dub.config import get_settings
 from open_vivid_dub.media_tools import resolve_ffmpeg, resolve_ffprobe
+from open_vivid_dub.providers.separators import SEPARATOR_REGISTRY
 from open_vivid_dub.schemas import CheckStatus
 
 app = typer.Typer(
@@ -175,6 +178,68 @@ def ingest_cmd(
     if verify:
         eval_res = verify_ingest(result)
         table = Table(title=f"Atom 01 Verification ({eval_res.status.value})")
+        table.add_column("Metric")
+        table.add_column("Value")
+        table.add_column("Threshold")
+        table.add_column("Status")
+        for m in eval_res.metrics:
+            val = f"{m.value}{(' ' + m.unit) if m.unit else ''}"
+            table.add_row(m.name, val, m.threshold or "—", _status_style(m.status))
+        console.print(table)
+        if eval_res.status == CheckStatus.FAIL:
+            raise typer.Exit(code=1)
+
+
+@app.command("separate")
+def separate_cmd(
+    input_audio: Annotated[
+        Path,
+        typer.Argument(help="Input audio WAV/media file (e.g. source_audio_48k.wav)."),
+    ],
+    output_dir: Annotated[
+        Path,
+        typer.Option("--output", "-o", help="Output directory for vocals.wav & bgm.wav."),
+    ] = Path("work/02_separate"),
+    provider: Annotated[
+        str | None,
+        typer.Option(
+            "--provider",
+            "-p",
+            help=f"Separator provider ({', '.join(SEPARATOR_REGISTRY.list_names())}).",
+        ),
+    ] = None,
+    model_filename: Annotated[
+        str | None,
+        typer.Option("--model", "-m", help="Optional explicit checkpoint filename override."),
+    ] = None,
+    gt_vocals: Annotated[
+        Path | None,
+        typer.Option("--gt-vocals", help="Optional ground-truth vocals WAV for SI-SDR eval."),
+    ] = None,
+    gt_bgm: Annotated[
+        Path | None,
+        typer.Option("--gt-bgm", help="Optional ground-truth BGM WAV for SI-SDR eval."),
+    ] = None,
+    verify: Annotated[
+        bool,
+        typer.Option("--verify/--no-verify", help="Run SI-SDR or vocal-leak verification."),
+    ] = True,
+) -> None:
+    """Atom 02: Separate speech vocals from BGM/SFX using MLX RoFormer or Demucs."""
+    result = run_separate(
+        input_audio,
+        output_dir,
+        provider=provider,
+        model_filename=model_filename,
+    )
+    console.print(
+        f"[green]Separated[/green] {result.input_audio_path} -> {output_dir} "
+        f"({result.provider}, {result.elapsed_sec}s)"
+    )
+
+    if verify:
+        eval_res = verify_separate(result, gt_vocals_path=gt_vocals, gt_bgm_path=gt_bgm)
+        table = Table(title=f"Atom 02 Verification ({eval_res.status.value})")
         table.add_column("Metric")
         table.add_column("Value")
         table.add_column("Threshold")
@@ -452,6 +517,13 @@ def bench_run_cmd(
         Path | None,
         typer.Option("--baseline", "-b", help="Previous summary.json for regression diff."),
     ] = None,
+    separator_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--separator-provider",
+            help=f"Override Atom 02 separator ({', '.join(SEPARATOR_REGISTRY.list_names())}).",
+        ),
+    ] = None,
 ) -> None:
     """Run automated verification over ready benchmark cases and write report.md."""
     summary, json_path, md_path = run_benchmark(
@@ -459,6 +531,7 @@ def bench_run_cmd(
         case_ids=case,
         atoms=atom,
         baseline_summary_path=baseline,
+        separator_provider=separator_provider,
     )
     console.print(
         f"Benchmark run [cyan]{summary.run_id}[/cyan] finished: "

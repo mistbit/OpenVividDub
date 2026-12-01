@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO", alias="OVD_LOG_LEVEL")
 
     # Provider selection
-    separator_provider: str = Field(default="mel_band_roformer", alias="OVD_SEPARATOR_PROVIDER")
+    separator_provider: str = Field(default="bs_roformer", alias="OVD_SEPARATOR_PROVIDER")
     asr_provider: str = Field(default="mlx_whisper", alias="OVD_ASR_PROVIDER")
     whisper_model: str = Field(
         default="mlx-community/whisper-large-v3-turbo",

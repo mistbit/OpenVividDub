@@ -58,9 +58,9 @@ def _align_signals(
     estimate: np.ndarray,
     reference: np.ndarray,
     *,
-    max_lag_samples: int = 320,
+    max_lag_samples: int = 1600,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Align lengths and optionally compensate tiny filter group delay (<= 20ms at 16kHz)."""
+    """Align lengths and compensate filter/codec group delay (up to ±100ms at 16kHz) via FFT."""
     n = min(len(estimate), len(reference))
     if n == 0:
         return estimate[:0], reference[:0]
@@ -70,32 +70,21 @@ def _align_signals(
     ref = ref - np.mean(ref)
 
     if max_lag_samples > 0 and n > max_lag_samples * 4:
-        # Check cross-correlation on a center window up to 10s for speed
+        # Exact O(N log N) cross-correlation on a center window up to 10s
         win = min(n, 160000)
         start = (n - win) // 2
         e_sub = est[start : start + win]
         r_sub = ref[start : start + win]
-        best_lag = 0
-        best_corr = -1e18
-        # Coarse-to-fine search avoids O(N^2)
-        for lag in range(-max_lag_samples, max_lag_samples + 1, 8):
-            if lag >= 0:
-                c = float(np.dot(e_sub[lag:], r_sub[: win - lag]))
-            else:
-                c = float(np.dot(e_sub[: win + lag], r_sub[-lag:]))
-            if c > best_corr:
-                best_corr = c
-                best_lag = lag
-        for lag in range(
-            max(-max_lag_samples, best_lag - 8), min(max_lag_samples, best_lag + 8) + 1
-        ):
-            if lag >= 0:
-                c = float(np.dot(e_sub[lag:], r_sub[: win - lag]))
-            else:
-                c = float(np.dot(e_sub[: win + lag], r_sub[-lag:]))
-            if c > best_corr:
-                best_corr = c
-                best_lag = lag
+        fft_len = 1 << (2 * win - 1).bit_length()
+        cc = np.fft.irfft(
+            np.fft.rfft(e_sub, fft_len) * np.conj(np.fft.rfft(r_sub, fft_len)),
+            fft_len,
+        )
+        pos = cc[: max_lag_samples + 1]
+        neg = cc[fft_len - max_lag_samples :]
+        pos_idx = int(np.argmax(pos))
+        neg_idx = int(np.argmax(neg))
+        best_lag = pos_idx if pos[pos_idx] >= neg[neg_idx] else (neg_idx - max_lag_samples)
         if best_lag > 0:
             est = est[best_lag:]
             ref = ref[: len(est)]
@@ -113,7 +102,7 @@ def compute_si_sdr_db(
     eps: float = 1e-10,
 ) -> float:
     """Compute Scale-Invariant Signal-to-Distortion Ratio (SI-SDR) in dB."""
-    est, ref = _align_signals(estimate, reference, max_lag_samples=320 if align_lag else 0)
+    est, ref = _align_signals(estimate, reference, max_lag_samples=1600 if align_lag else 0)
     if len(ref) == 0:
         return -100.0
     ref_energy = float(np.dot(ref, ref)) + eps

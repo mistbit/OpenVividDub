@@ -7,17 +7,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from open_vivid_dub.atoms.ingest import ingest, verify_ingest
+from open_vivid_dub.atoms.separate import separate, verify_separate
 from open_vivid_dub.bench.loader import CaseAvailability, discover_cases
 from open_vivid_dub.bench.report import save_report
+from open_vivid_dub.config import get_settings
+from open_vivid_dub.providers.base import BaseSeparator
+from open_vivid_dub.providers.separators import SEPARATOR_REGISTRY
 from open_vivid_dub.schemas import (
     AnomalyItem,
     AtomEvalResult,
     BenchmarkRunSummary,
     CaseEvalSummary,
     CheckStatus,
+    IngestResult,
 )
 
-IMPLEMENTED_ATOMS = ("ingest",)
+IMPLEMENTED_ATOMS = ("ingest", "separate")
 
 
 def _current_git_sha(cwd: Path) -> str:
@@ -47,6 +52,8 @@ def _run_case_atoms(
     case: CaseAvailability,
     atoms: list[str],
     run_work_dir: Path,
+    *,
+    separator_instance: BaseSeparator | None = None,
 ) -> CaseEvalSummary:
     if not case.is_ready or case.input_media is None:
         return CaseEvalSummary(
@@ -63,15 +70,33 @@ def _run_case_atoms(
 
     case_work = run_work_dir / case.spec.id
     atom_results: list[AtomEvalResult] = []
+    ingest_res: IngestResult | None = None
 
     for atom in atoms:
         if atom == "ingest":
-            res = ingest(case.input_media, case_work / "01_ingest")
+            ingest_res = ingest(case.input_media, case_work / "01_ingest")
             eval_res = verify_ingest(
-                res,
+                ingest_res,
                 case_id=case.spec.id,
                 max_av_drift_ms=case.spec.thresholds.ingest_av_drift_max_ms,
                 expect_video=(case.spec.aspect_ratio != "audio"),
+            )
+            atom_results.append(eval_res)
+        elif atom == "separate":
+            if ingest_res is None:
+                ingest_res = ingest(case.input_media, case_work / "01_ingest")
+            sep_res = separate(
+                Path(ingest_res.audio_48k_path),
+                case_work / "02_separate",
+                separator_instance=separator_instance,
+                release_memory=False,
+            )
+            eval_res = verify_separate(
+                sep_res,
+                case_id=case.spec.id,
+                gt_vocals_path=case.ground_truth_files.get("vocals"),
+                gt_bgm_path=case.ground_truth_files.get("bgm"),
+                min_sisdr_db=case.spec.thresholds.separate_sisdr_min_db,
             )
             atom_results.append(eval_res)
         else:
@@ -110,10 +135,11 @@ def run_benchmark(
     atoms: list[str] | None = None,
     baseline_summary_path: Path | None = None,
     work_root: Path | None = None,
+    separator_provider: str | None = None,
 ) -> tuple[BenchmarkRunSummary, Path, Path]:
     """Execute specified atoms across discovered cases and persist summary.json + report.md."""
     root = benchmarks_root.resolve()
-    selected_atoms = atoms or list(IMPLEMENTED_ATOMS)
+    selected_atoms = atoms or ["ingest"]
     discovered = discover_cases(root)
     if case_ids:
         wanted = set(case_ids)
@@ -125,14 +151,30 @@ def run_benchmark(
     report_dir = root / "reports" / run_id
     run_work_dir = (work_root or (root.parent / "work" / "bench" / run_id)).resolve()
 
+    providers_used: dict[str, str] = {"ingest": "ffmpeg+ffprobe"}
+    sep_instance: BaseSeparator | None = None
+    if "separate" in selected_atoms:
+        sep_name = separator_provider or get_settings().separator_provider
+        sep_instance = SEPARATOR_REGISTRY.create(sep_name)
+        providers_used["separate"] = sep_name
+
     case_summaries: list[CaseEvalSummary] = []
     all_anomalies: list[AnomalyItem] = []
 
-    for case in discovered:
-        cs = _run_case_atoms(case, selected_atoms, run_work_dir)
-        case_summaries.append(cs)
-        for atom_res in cs.atom_results:
-            all_anomalies.extend(atom_res.anomalies)
+    try:
+        for case in discovered:
+            cs = _run_case_atoms(
+                case,
+                selected_atoms,
+                run_work_dir,
+                separator_instance=sep_instance,
+            )
+            case_summaries.append(cs)
+            for atom_res in cs.atom_results:
+                all_anomalies.extend(atom_res.anomalies)
+    finally:
+        if sep_instance is not None and hasattr(sep_instance, "unload"):
+            sep_instance.unload()  # type: ignore[attr-defined]
 
     # Sort anomalies: FAIL first, then WARN, then SKIP
     severity_rank = {
@@ -147,7 +189,7 @@ def run_benchmark(
         run_id=run_id,
         timestamp_iso=now.isoformat(timespec="seconds"),
         git_sha=git_sha,
-        providers={"ingest": "ffmpeg+ffprobe"},
+        providers=providers_used,
         overall_status=_aggregate_status([c.status for c in case_summaries]),
         cases=case_summaries,
         top_anomalies=all_anomalies[:10],

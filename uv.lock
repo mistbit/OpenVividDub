@@ -1627,6 +1627,7 @@ eval = [
 ]
 separate = [
     { name = "mlx-audio-separator" },
+    { name = "torch" },
 ]
 transcribe = [
     { name = "mlx-whisper" },
@@ -1657,6 +1658,7 @@ requires-dist = [
     { name = "rich", specifier = ">=13.9.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.7.0" },
     { name = "scipy", marker = "extra == 'eval'", specifier = ">=1.14.0" },
+    { name = "torch", marker = "extra == 'separate'", specifier = ">=2.6.0" },
     { name = "typer", specifier = ">=0.12.5" },
     { name = "yt-dlp", specifier = ">=2025.1.1" },
 ]
