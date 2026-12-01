@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from open_vivid_dub.atoms.ingest import ingest, verify_ingest
 from open_vivid_dub.bench.synthesizer import create_synthetic_video
+from open_vivid_dub.media_tools import resolve_ffmpeg, resolve_ffprobe
 from open_vivid_dub.schemas import CheckStatus, IngestResult
 
 
@@ -37,3 +40,18 @@ def test_ingest_and_verify_synthetic_mp4(tmp_path: Path) -> None:
     assert metric_map["files_present"].value is True
     assert metric_map["wav_48k_stereo_valid"].value is True
     assert metric_map["wav_16k_mono_valid"].value is True
+
+
+def test_media_tools_env_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    real_ffmpeg = resolve_ffmpeg()
+    real_ffprobe = resolve_ffprobe()
+
+    monkeypatch.setenv("OVD_FFMPEG_BIN", real_ffmpeg)
+    monkeypatch.setenv("OVD_FFPROBE_BIN", real_ffprobe)
+    assert resolve_ffmpeg() == real_ffmpeg
+    assert resolve_ffprobe() == real_ffprobe
+
+    missing_bin = tmp_path / "nonexistent_ffmpeg"
+    monkeypatch.setenv("OVD_FFMPEG_BIN", str(missing_bin))
+    with pytest.raises(FileNotFoundError, match="OVD_FFMPEG_BIN"):
+        resolve_ffmpeg()

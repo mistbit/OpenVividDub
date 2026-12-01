@@ -18,7 +18,9 @@ build/
 # macOS
 .DS_Store
 
-# Working directories & generated outputs
+# Working directories, local caches & generated outputs
+.cache/
+.tools/
 work/
 outputs/
 tmp/

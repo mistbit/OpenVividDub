@@ -75,7 +75,7 @@ def translate(
 
 
 def verify_translate(
-    doc: TranslatedDoc,
+    doc: TranslatedDoc | Path,
     *,
     case_id: str = "ad_hoc",
     category: str = "knowledge",
@@ -87,8 +87,13 @@ def verify_translate(
     settings: Settings | None = None,
 ) -> AtomEvalResult:
     """Verify Atom 04 timing/CPS, glossary compliance, chrF vs ref, and cross-family GEMBA-MQM."""
+    translated = (
+        TranslatedDoc.model_validate_json(doc.read_text(encoding="utf-8"))
+        if isinstance(doc, Path)
+        else doc
+    )
     return evaluate_translate(
-        doc,
+        translated,
         case_id=case_id,
         category=category,
         glossary=glossary,

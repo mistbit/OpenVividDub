@@ -213,3 +213,12 @@ def test_three_step_translator_auto_rewrites_violations(tmp_path: Path) -> None:
 
     ev = verify_translate(doc, glossary=glossary, max_cps_ratio=1.20, enable_llm_judge=False)
     assert ev.status == CheckStatus.PASS
+
+    # Also accept a persisted translation_<lang>.json Path consistently with other verify_* helpers
+    ev_path = verify_translate(
+        tmp_path / "04_translate" / "translation_en.json",
+        glossary=glossary,
+        max_cps_ratio=1.20,
+        enable_llm_judge=False,
+    )
+    assert ev_path.status == CheckStatus.PASS

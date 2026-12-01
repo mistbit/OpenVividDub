@@ -318,10 +318,21 @@ def fetch_tos_video_and_bgm(raw_dir: Path) -> tuple[Path, Path, Path]:
     clip_9x16 = tos_dir / "tos_live_9x16.mp4"
     bgm_wav = tos_dir / "tos_credits_bgm.wav"
 
-    if not clip_16x9.exists() or clip_16x9.stat().st_size == 0:
+    _http_reconnect_flags = [
+        "-reconnect",
+        "1",
+        "-reconnect_streamed",
+        "1",
+        "-reconnect_on_network_error",
+        "1",
+    ]
+    min_valid_bytes = 4096
+
+    if not clip_16x9.exists() or clip_16x9.stat().st_size < min_valid_bytes:
         # 00:01:25 -> 45s dynamic live-action human actors, scaled/cropped to 1280x720
         _run_ffmpeg(
             [
+                *_http_reconnect_flags,
                 "-ss",
                 "00:01:25",
                 "-i",
@@ -341,8 +352,10 @@ def fetch_tos_video_and_bgm(raw_dir: Path) -> tuple[Path, Path, Path]:
             ],
             desc="extract ToS 16:9 live-action clip",
         )
+        if not clip_16x9.exists() or clip_16x9.stat().st_size < min_valid_bytes:
+            raise RuntimeError(f"Extracted ToS 16:9 clip is unexpectedly empty: {clip_16x9}")
 
-    if not clip_9x16.exists() or clip_9x16.stat().st_size == 0:
+    if not clip_9x16.exists() or clip_9x16.stat().st_size < min_valid_bytes:
         # Center-crop vertical 720x1280 for short-drama 9:16 cases
         _run_ffmpeg(
             [
@@ -362,10 +375,11 @@ def fetch_tos_video_and_bgm(raw_dir: Path) -> tuple[Path, Path, Path]:
             desc="build ToS 9:16 vertical clip",
         )
 
-    if not bgm_wav.exists() or bgm_wav.stat().st_size == 0:
+    if not bgm_wav.exists() or bgm_wav.stat().st_size < min_valid_bytes:
         # End credits (10:45-11:35): pure CC-BY orchestral soundtrack with zero spoken dialogue
         _run_ffmpeg(
             [
+                *_http_reconnect_flags,
                 "-ss",
                 "00:10:45",
                 "-i",
@@ -383,6 +397,8 @@ def fetch_tos_video_and_bgm(raw_dir: Path) -> tuple[Path, Path, Path]:
             ],
             desc="extract ToS pure orchestral BGM",
         )
+        if not bgm_wav.exists() or bgm_wav.stat().st_size < min_valid_bytes:
+            raise RuntimeError(f"Extracted ToS BGM WAV is unexpectedly empty: {bgm_wav}")
 
     return clip_16x9, clip_9x16, bgm_wav
 

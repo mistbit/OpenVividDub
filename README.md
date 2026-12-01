@@ -97,6 +97,18 @@ cd OpenVividDub
 uv sync --all-extras
 ```
 
+> **外置磁盘 / 零系统盘占用提示**：如需将所有 Python 依赖、模型权重（`~7.6 GB`）与便携版 `ffmpeg` 全部隔离在项目目录内（不写入系统盘 `~/.cache` 或 `/tmp`），可设置以下环境变量：
+> ```bash
+> export UV_CACHE_DIR="$PWD/.cache/uv"
+> export HF_HOME="$PWD/.cache/huggingface"
+> export AUDIO_SEPARATOR_MODEL_DIR="$PWD/.cache/audio-separator/models"
+> export TORCH_HOME="$PWD/.cache/torch"
+> export TMPDIR="$PWD/.cache/tmp"
+> # 如使用便携版静态 ffmpeg，还可显式指定二进制路径：
+> export OVD_FFMPEG_BIN="$PWD/.tools/bin/ffmpeg"
+> export OVD_FFPROBE_BIN="$PWD/.tools/bin/ffprobe"
+> ```
+
 如果只需要部分原子能力，可按需安装可选依赖组（extras）：
 
 ```bash
@@ -269,7 +281,7 @@ uv run ovd bench stats
 ```bash
 uv run ruff check src tests
 uv run pytest
-# Expected: 43 passed
+# Expected: 44 passed
 ```
 
 ### 2. 离线冒烟验证（无需下载数据集、无需 API Key）
@@ -390,6 +402,13 @@ xychart-beta
    - **端到端参考音克隆与时长波动**：使用实时分离+切分参考音（而非真值参考音）时，本地 `Qwen3-TTS` 跨语种 `SIM` 实测为 `0.536–0.650`，且短剧短句 P95 时长比达 `1.60–2.24x`（经 Atom `06_mix` 借位压缩后控制在 `1.00–1.49x` 且零重叠）；商业短剧建议接入支持 `emotion + speed` 的商业 TTS（见 `DUB-01 / DUB-02`）。
    - **代理网关 PII 脱敏与 ITN 格式**：`tc03` 经第三方中转网关翻译时出现 `1` 处中文人名残留（`乔宝云`，复现 `TRN-01`），生产环境建议直连官方 LLM API；`tc01` 的 `7.89%` 表观 CER 源于汉字数字与阿拉伯数字格式差异（复现 `ASR-01`）。
 
+#### 3. 真实 5 分钟科普视频全链路双语实战验证（Apple M4 16GB）
+
+使用真实 720p 中文科普视频（`1280×720` @ 30fps、`300.1 s`，含片头标题卡、科普 BGM 与底部中文硬字幕）执行一键双语全本地化（`ovd run input_5min.mp4 --solution full --category knowledge --bilingual`）：
+
+- **总耗时与成本**：全 8 原子端到端总耗时 **`909.5 s`（`3.03× RT`）**，云端翻译总费用 **`¥0.0193`**（分阶段：`01 Ingest 0.6s`、`02 Separate 208.7s`、`03 Transcribe 78.8s`、`04 Translate 36.0s`、`05 Dub 166.4s`、`06 Mix 3.1s`、`07A Detect 309.9s`、`07B Erase 83.3s`、`08 Render 20.8s`）。
+- **端到端质量验收**：精准识别单主讲人并完成 **43 句**口语翻译（`0` 空译/中文残留、术语 `100%`）与零样本音色克隆配音（`0` 死音、`0.0` 削波）；检出并擦除 **121 条**硬字幕且自动保护 **31 处**片头/场景文字；混音母带达到 **`-14.09 LUFS`**、峰值 **`-1.15 dBFS`**、`0` 重叠、借位压缩后最大变速仅 **`1.055x`**；最终中英双语成片音画漂移 **`0.0 ms`**、`0` 字幕重叠、`0` 超行。
+
 ---
 
 ## 已知边界与商业升级建议
@@ -417,7 +436,7 @@ OpenVividDub/
 │   ├── media_tools.py  # ffmpeg-full / ffprobe 能力探测与解析
 │   └── cli.py          # `ovd` 命令行入口
 ├── benchmarks/cases/   # 17 套声明式用例配置与通过阈值（case.yaml，不含大文件）
-├── tests/              # 43 项离线单元测试（覆盖全部 8 原子与评测器）
+├── tests/              # 44 项离线单元测试（覆盖全部 8 原子与评测器）
 ├── docs/KNOWN_ISSUES.md# 已知问题、实测数据与商业升级路线图
 ├── .env.example        # 环境变量配置模板
 ├── pyproject.toml      # 项目元数据、依赖与可选 extras 定义
