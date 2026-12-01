@@ -29,7 +29,9 @@ separate = [
 ]
 transcribe = [
     "mlx-whisper>=0.4.0",
+    "mlx-audio>=0.4.0",
     "pyannote-audio>=3.3.0",
+    "opencc-python-reimplemented>=0.1.7",
 ]
 translate = [
     "openai>=1.55.0",

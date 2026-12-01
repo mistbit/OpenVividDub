@@ -17,6 +17,8 @@ from open_vivid_dub.atoms.ingest import ingest as run_ingest
 from open_vivid_dub.atoms.ingest import verify_ingest
 from open_vivid_dub.atoms.separate import separate as run_separate
 from open_vivid_dub.atoms.separate import verify_separate
+from open_vivid_dub.atoms.transcribe import transcribe as run_transcribe
+from open_vivid_dub.atoms.transcribe import verify_transcribe
 from open_vivid_dub.bench.importers import import_bovtext, import_bstc, import_ch_sims
 from open_vivid_dub.bench.l2_fetcher import L2_SOURCES, fetch_l2_sources
 from open_vivid_dub.bench.loader import discover_cases
@@ -26,6 +28,7 @@ from open_vivid_dub.bench.tiers import TierName, fetch_tier
 from open_vivid_dub.config import get_settings
 from open_vivid_dub.media_tools import resolve_ffmpeg, resolve_ffprobe
 from open_vivid_dub.providers.separators import SEPARATOR_REGISTRY
+from open_vivid_dub.providers.transcribers import TRANSCRIBER_REGISTRY
 from open_vivid_dub.schemas import CheckStatus
 
 app = typer.Typer(
@@ -240,6 +243,82 @@ def separate_cmd(
     if verify:
         eval_res = verify_separate(result, gt_vocals_path=gt_vocals, gt_bgm_path=gt_bgm)
         table = Table(title=f"Atom 02 Verification ({eval_res.status.value})")
+        table.add_column("Metric")
+        table.add_column("Value")
+        table.add_column("Threshold")
+        table.add_column("Status")
+        for m in eval_res.metrics:
+            val = f"{m.value}{(' ' + m.unit) if m.unit else ''}"
+            table.add_row(m.name, val, m.threshold or "—", _status_style(m.status))
+        console.print(table)
+        if eval_res.status == CheckStatus.FAIL:
+            raise typer.Exit(code=1)
+
+
+@app.command("transcribe")
+def transcribe_cmd(
+    vocals_audio: Annotated[
+        Path,
+        typer.Argument(help="Clean vocals WAV (from Atom 02) or speech audio/video file."),
+    ],
+    output_dir: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Output directory for transcript.json, diarization.rttm, and speaker_refs/.",
+        ),
+    ] = Path("work/03_transcribe"),
+    provider: Annotated[
+        str | None,
+        typer.Option(
+            "--provider",
+            "-p",
+            help=f"ASR provider ({', '.join(TRANSCRIBER_REGISTRY.list_names())}).",
+        ),
+    ] = None,
+    model_repo: Annotated[
+        str | None,
+        typer.Option("--model", "-m", help="Optional MLX Whisper HuggingFace repo override."),
+    ] = None,
+    language: Annotated[
+        str | None,
+        typer.Option("--language", "-l", help="Source language code (default: zh)."),
+    ] = "zh",
+    diarize: Annotated[
+        bool,
+        typer.Option("--diarize/--no-diarize", help="Run local Pyannote 3.1 speaker diarization."),
+    ] = True,
+    gt_transcript: Annotated[
+        Path | None,
+        typer.Option("--gt-transcript", help="Optional ground-truth transcript.json for CER."),
+    ] = None,
+    gt_rttm: Annotated[
+        Path | None,
+        typer.Option("--gt-rttm", help="Optional ground-truth diarization.rttm for DER."),
+    ] = None,
+    verify: Annotated[
+        bool,
+        typer.Option("--verify/--no-verify", help="Run CER/DER & timing verification."),
+    ] = True,
+) -> None:
+    """Atom 03: Transcribe speech, align word timestamps, diarize speakers & extract ref clips."""
+    doc = run_transcribe(
+        vocals_audio,
+        output_dir,
+        provider=provider,
+        model_repo=model_repo,
+        language=language,
+        diarize=diarize,
+    )
+    console.print(
+        f"[green]Transcribed[/green] {doc.source_audio_path} -> {output_dir} "
+        f"({len(doc.segments)} segs, {len(doc.speaker_refs)} speaker refs, {doc.elapsed_sec}s)"
+    )
+
+    if verify:
+        eval_res = verify_transcribe(doc, gt_transcript_path=gt_transcript, gt_rttm_path=gt_rttm)
+        table = Table(title=f"Atom 03 Verification ({eval_res.status.value})")
         table.add_column("Metric")
         table.add_column("Value")
         table.add_column("Threshold")
@@ -524,6 +603,17 @@ def bench_run_cmd(
             help=f"Override Atom 02 separator ({', '.join(SEPARATOR_REGISTRY.list_names())}).",
         ),
     ] = None,
+    asr_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--asr-provider",
+            help=f"Override Atom 03 ASR ({', '.join(TRANSCRIBER_REGISTRY.list_names())}).",
+        ),
+    ] = None,
+    diarize: Annotated[
+        bool,
+        typer.Option("--diarize/--no-diarize", help="Enable Pyannote diarization in Atom 03."),
+    ] = True,
 ) -> None:
     """Run automated verification over ready benchmark cases and write report.md."""
     summary, json_path, md_path = run_benchmark(
@@ -532,6 +622,8 @@ def bench_run_cmd(
         atoms=atom,
         baseline_summary_path=baseline,
         separator_provider=separator_provider,
+        asr_provider=asr_provider,
+        diarize=diarize,
     )
     console.print(
         f"Benchmark run [cyan]{summary.run_id}[/cyan] finished: "

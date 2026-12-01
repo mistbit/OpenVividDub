@@ -8,11 +8,13 @@ from pathlib import Path
 
 from open_vivid_dub.atoms.ingest import ingest, verify_ingest
 from open_vivid_dub.atoms.separate import separate, verify_separate
+from open_vivid_dub.atoms.transcribe import transcribe, verify_transcribe
 from open_vivid_dub.bench.loader import CaseAvailability, discover_cases
 from open_vivid_dub.bench.report import save_report
 from open_vivid_dub.config import get_settings
-from open_vivid_dub.providers.base import BaseSeparator
+from open_vivid_dub.providers.base import BaseSeparator, BaseTranscriber
 from open_vivid_dub.providers.separators import SEPARATOR_REGISTRY
+from open_vivid_dub.providers.transcribers import TRANSCRIBER_REGISTRY
 from open_vivid_dub.schemas import (
     AnomalyItem,
     AtomEvalResult,
@@ -20,9 +22,10 @@ from open_vivid_dub.schemas import (
     CaseEvalSummary,
     CheckStatus,
     IngestResult,
+    SeparateResult,
 )
 
-IMPLEMENTED_ATOMS = ("ingest", "separate")
+IMPLEMENTED_ATOMS = ("ingest", "separate", "transcribe")
 
 
 def _current_git_sha(cwd: Path) -> str:
@@ -54,6 +57,8 @@ def _run_case_atoms(
     run_work_dir: Path,
     *,
     separator_instance: BaseSeparator | None = None,
+    transcriber_instance: BaseTranscriber | None = None,
+    diarize: bool = True,
 ) -> CaseEvalSummary:
     if not case.is_ready or case.input_media is None:
         return CaseEvalSummary(
@@ -71,6 +76,7 @@ def _run_case_atoms(
     case_work = run_work_dir / case.spec.id
     atom_results: list[AtomEvalResult] = []
     ingest_res: IngestResult | None = None
+    sep_res: SeparateResult | None = None
 
     for atom in atoms:
         if atom == "ingest":
@@ -97,6 +103,33 @@ def _run_case_atoms(
                 gt_vocals_path=case.ground_truth_files.get("vocals"),
                 gt_bgm_path=case.ground_truth_files.get("bgm"),
                 min_sisdr_db=case.spec.thresholds.separate_sisdr_min_db,
+            )
+            atom_results.append(eval_res)
+        elif atom == "transcribe":
+            if sep_res is not None:
+                vocals_in = Path(sep_res.vocals_path)
+            elif case.ground_truth_files.get("vocals") is not None:
+                vocals_in = case.ground_truth_files["vocals"]
+            else:
+                if ingest_res is None:
+                    ingest_res = ingest(case.input_media, case_work / "01_ingest")
+                vocals_in = Path(ingest_res.audio_48k_path)
+
+            doc = transcribe(
+                vocals_in,
+                case_work / "03_transcribe",
+                language=case.spec.source_lang,
+                diarize=diarize,
+                transcriber_instance=transcriber_instance,
+                release_memory=False,
+            )
+            eval_res = verify_transcribe(
+                doc,
+                case_id=case.spec.id,
+                gt_transcript_path=case.ground_truth_files.get("transcript"),
+                gt_rttm_path=case.ground_truth_files.get("diarization"),
+                max_cer=case.spec.thresholds.asr_cer_max,
+                max_der=case.spec.thresholds.diarization_der_max,
             )
             atom_results.append(eval_res)
         else:
@@ -136,6 +169,8 @@ def run_benchmark(
     baseline_summary_path: Path | None = None,
     work_root: Path | None = None,
     separator_provider: str | None = None,
+    asr_provider: str | None = None,
+    diarize: bool = True,
 ) -> tuple[BenchmarkRunSummary, Path, Path]:
     """Execute specified atoms across discovered cases and persist summary.json + report.md."""
     root = benchmarks_root.resolve()
@@ -158,6 +193,12 @@ def run_benchmark(
         sep_instance = SEPARATOR_REGISTRY.create(sep_name)
         providers_used["separate"] = sep_name
 
+    asr_instance: BaseTranscriber | None = None
+    if "transcribe" in selected_atoms:
+        asr_name = asr_provider or get_settings().asr_provider
+        asr_instance = TRANSCRIBER_REGISTRY.create(asr_name)
+        providers_used["transcribe"] = asr_name + ("+pyannote3.1" if diarize else "")
+
     case_summaries: list[CaseEvalSummary] = []
     all_anomalies: list[AnomalyItem] = []
 
@@ -168,6 +209,8 @@ def run_benchmark(
                 selected_atoms,
                 run_work_dir,
                 separator_instance=sep_instance,
+                transcriber_instance=asr_instance,
+                diarize=diarize,
             )
             case_summaries.append(cs)
             for atom_res in cs.atom_results:
@@ -175,6 +218,8 @@ def run_benchmark(
     finally:
         if sep_instance is not None and hasattr(sep_instance, "unload"):
             sep_instance.unload()  # type: ignore[attr-defined]
+        if asr_instance is not None and hasattr(asr_instance, "unload"):
+            asr_instance.unload()  # type: ignore[attr-defined]
 
     # Sort anomalies: FAIL first, then WARN, then SKIP
     severity_rank = {

@@ -14,10 +14,20 @@ from open_vivid_dub.providers.separators import (
     SEPARATOR_REGISTRY,
     MLXAudioSeparatorProvider,
 )
+from open_vivid_dub.providers.transcribers import (
+    DEFAULT_WHISPER_REPOS,
+    TRANSCRIBER_REGISTRY,
+    MLXWhisperTranscriber,
+    PyannoteDiarizer,
+    Qwen3ASRTranscriber,
+    SpeakerTurn,
+)
 
 __all__ = [
     "DEFAULT_MODEL_FILES",
+    "DEFAULT_WHISPER_REPOS",
     "SEPARATOR_REGISTRY",
+    "TRANSCRIBER_REGISTRY",
     "BaseDubber",
     "BaseSeparator",
     "BaseSubDetector",
@@ -25,5 +35,9 @@ __all__ = [
     "BaseTranscriber",
     "BaseTranslator",
     "MLXAudioSeparatorProvider",
+    "MLXWhisperTranscriber",
     "ProviderRegistry",
+    "PyannoteDiarizer",
+    "Qwen3ASRTranscriber",
+    "SpeakerTurn",
 ]

@@ -22,7 +22,7 @@ class Settings(BaseSettings):
 
     # Provider selection
     separator_provider: str = Field(default="bs_roformer", alias="OVD_SEPARATOR_PROVIDER")
-    asr_provider: str = Field(default="mlx_whisper", alias="OVD_ASR_PROVIDER")
+    asr_provider: str = Field(default="qwen3_asr", alias="OVD_ASR_PROVIDER")
     whisper_model: str = Field(
         default="mlx-community/whisper-large-v3-turbo",
         alias="OVD_WHISPER_MODEL",

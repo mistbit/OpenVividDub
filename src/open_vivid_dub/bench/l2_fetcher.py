@@ -891,13 +891,20 @@ def fetch_alimeeting_eval(benchmarks_root: Path) -> Path:
         cdir = root / "cases" / "l2_s04_alimeeting_real"
         gt = cdir / "ground_truth"
         gt.mkdir(parents=True, exist_ok=True)
-        # Clip first 120s of real meeting audio + filter GT segments within [0, 120s]
+        full_tr = TranscriptDoc.model_validate_json(
+            Path(str(lead["transcript_path"])).read_text(encoding="utf-8")
+        )
+        clipped_segs = [s for s in full_tr.segments if s.end_sec <= 120.0]
+        # Align audio clip end tightly to the last included GT segment so no
+        # unannotated trailing utterance leaks into CER/DER evaluation.
+        clip_dur = round(max((s.end_sec for s in clipped_segs), default=120.0) + 0.25, 2)
+        clip_dur = min(120.0, clip_dur)
         _run_ffmpeg(
             [
                 "-i",
                 str(lead["far_mono_wav"]),
                 "-t",
-                "120",
+                f"{clip_dur:.2f}",
                 "-acodec",
                 "pcm_s16le",
                 "-ar",
@@ -906,18 +913,14 @@ def fetch_alimeeting_eval(benchmarks_root: Path) -> Path:
                 "1",
                 str(cdir / "input.wav"),
             ],
-            desc="clip 120s AliMeeting real conference case",
+            desc="clip AliMeeting real conference case aligned to GT window",
         )
-        full_tr = TranscriptDoc.model_validate_json(
-            Path(str(lead["transcript_path"])).read_text(encoding="utf-8")
-        )
-        clipped_segs = [s for s in full_tr.segments if s.end_sec <= 120.0]
         (gt / "transcript.json").write_text(
             TranscriptDoc(
                 provider="ground_truth",
                 source_audio_path=str(cdir / "input.wav"),
                 language="zh",
-                duration_sec=120.0,
+                duration_sec=clip_dur,
                 segments=clipped_segs,
                 elapsed_sec=0.0,
             ).model_dump_json(indent=2),

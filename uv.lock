@@ -1630,7 +1630,9 @@ separate = [
     { name = "torch" },
 ]
 transcribe = [
+    { name = "mlx-audio" },
     { name = "mlx-whisper" },
+    { name = "opencc-python-reimplemented" },
     { name = "pyannote-audio" },
 ]
 translate = [
@@ -1643,10 +1645,12 @@ requires-dist = [
     { name = "httpx", marker = "extra == 'eval'", specifier = ">=0.27.0" },
     { name = "jiwer", marker = "extra == 'eval'", specifier = ">=3.0.4" },
     { name = "mlx-audio", marker = "extra == 'dub-local'", specifier = ">=0.1.0" },
+    { name = "mlx-audio", marker = "extra == 'transcribe'", specifier = ">=0.4.0" },
     { name = "mlx-audio-separator", marker = "extra == 'separate'", specifier = ">=0.1.0" },
     { name = "mlx-whisper", marker = "extra == 'transcribe'", specifier = ">=0.4.0" },
     { name = "numpy", marker = "extra == 'eval'", specifier = ">=1.26.0" },
     { name = "openai", marker = "extra == 'translate'", specifier = ">=1.55.0" },
+    { name = "opencc-python-reimplemented", marker = "extra == 'transcribe'", specifier = ">=0.1.7" },
     { name = "opencv-python-headless", marker = "extra == 'erase'", specifier = ">=4.10.0" },
     { name = "pyannote-audio", marker = "extra == 'transcribe'", specifier = ">=3.3.0" },
     { name = "pydantic", specifier = ">=2.9.0" },
@@ -1679,6 +1683,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/3d/25/e8930142b7d668fac78b1d7bd278f7142ea32c233ef762f9aebef0c07ea6/openai-3.60.0.tar.gz", hash = "sha256:077657587f7d2d55b943a135c3e183f87cf7dc66644caa3c0bbc2bde1fe65de9", size = 2430829, upload-time = "2026-11-26T07:10:37.418Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/33/c3/8190c2a9bc1776056b6d08b7d8d1782ad843ca3dc049b52de0f2053b546d/openai-3.60.0-py3-none-any.whl", hash = "sha256:476e79f256a4ce74848b7abae9f074352a69dca6e7e8987d565ee883a3b7e496", size = 2455657, upload-time = "2026-11-26T07:10:35.78Z" },
+]
+
+[[package]]
+name = "opencc-python-reimplemented"
+version = "0.1.7"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/8d/6d/c6f37eed651dd6b752e50f80a93396cdaa42a6acc6ce05ad7452303ea511/opencc-python-reimplemented-0.1.7.tar.gz", hash = "sha256:4f777ea3461a25257a7b876112cfa90bb6acabc6dfb843bf4d11266e43579dee", size = 482566, upload-time = "2023-02-11T03:58:42.25Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/30/6b/055b7806f320cc8f2cdf23c5f70221c0dc1683fca9ffaf76dfc2ad4b91b6/opencc_python_reimplemented-0.1.7-py2.py3-none-any.whl", hash = "sha256:41b3b92943c7bed291f448e9c7fad4b577c8c2eae30fcfe5a74edf8818493aa6", size = 481813, upload-time = "2023-02-11T03:58:39.66Z" },
 ]
 
 [[package]]
