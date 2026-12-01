@@ -8,6 +8,7 @@ from pathlib import Path
 
 from open_vivid_dub.atoms.dub import dub, verify_dub
 from open_vivid_dub.atoms.ingest import ingest, verify_ingest
+from open_vivid_dub.atoms.mix import mix, verify_mix
 from open_vivid_dub.atoms.separate import separate, verify_separate
 from open_vivid_dub.atoms.transcribe import transcribe, verify_transcribe
 from open_vivid_dub.atoms.translate import translate, verify_translate
@@ -30,6 +31,7 @@ from open_vivid_dub.schemas import (
     BenchmarkRunSummary,
     CaseEvalSummary,
     CheckStatus,
+    DubManifest,
     IngestResult,
     SeparateResult,
     SpeakerRef,
@@ -37,7 +39,7 @@ from open_vivid_dub.schemas import (
     TranslatedDoc,
 )
 
-IMPLEMENTED_ATOMS = ("ingest", "separate", "transcribe", "translate", "dub")
+IMPLEMENTED_ATOMS = ("ingest", "separate", "transcribe", "translate", "dub", "mix")
 
 
 def _current_git_sha(cwd: Path) -> str:
@@ -95,6 +97,7 @@ def _run_case_atoms(
     sep_res: SeparateResult | None = None
     transcript_doc: TranscriptDoc | None = None
     translated_doc: TranslatedDoc | None = None
+    dub_manifest: DubManifest | None = None
 
     for atom in atoms:
         if atom == "ingest":
@@ -279,6 +282,55 @@ def _run_case_atoms(
                 manifest_path=dub_dir / "dub_manifest.json",
             )
             atom_results.append(eval_res)
+        elif atom == "mix":
+            if dub_manifest is None:
+                atom_results.append(
+                    AtomEvalResult(
+                        atom="mix",
+                        status=CheckStatus.SKIP,
+                        anomalies=[
+                            AnomalyItem(
+                                case_id=case.spec.id,
+                                atom="mix",
+                                location="input",
+                                reason="No DubManifest available (chain `-a dub -a mix`).",
+                                severity=CheckStatus.SKIP,
+                            )
+                        ],
+                    )
+                )
+                continue
+
+            bgm_in: Path | None = None
+            if sep_res is not None:
+                bgm_in = Path(sep_res.bgm_path)
+            elif case.ground_truth_files.get("bgm") is not None:
+                bgm_in = case.ground_truth_files["bgm"]
+
+            total_dur: float | None = None
+            if ingest_res is not None:
+                total_dur = ingest_res.media_info.duration_sec
+            elif transcript_doc is not None and transcript_doc.duration_sec > 0:
+                total_dur = transcript_doc.duration_sec
+
+            mix_res = mix(
+                dub_manifest,
+                case_work / "06_mix",
+                bgm_path=bgm_in,
+                translated=translated_doc or case.ground_truth_files.get("translation_en"),
+                total_duration_sec=total_dur,
+                target_lufs=case.spec.thresholds.mix_target_lufs,
+                max_true_peak_dbtp=case.spec.thresholds.mix_true_peak_max_dbtp,
+            )
+            eval_res = verify_mix(
+                mix_res,
+                case_id=case.spec.id,
+                target_lufs=case.spec.thresholds.mix_target_lufs,
+                lufs_tolerance=case.spec.thresholds.mix_lufs_tolerance,
+                max_true_peak_dbtp=case.spec.thresholds.mix_true_peak_max_dbtp,
+                max_speed_ratio=case.spec.thresholds.translate_max_cps_ratio,
+            )
+            atom_results.append(eval_res)
         else:
             atom_results.append(
                 AtomEvalResult(
@@ -369,6 +421,9 @@ def run_benchmark(
             dub_kw["model_id"] = dub_model
         dub_instance = DUBBER_REGISTRY.create(dub_name, **dub_kw)
         providers_used["dub"] = f"{dub_name}:{getattr(dub_instance, 'model_id', 'default')}"
+
+    if "mix" in selected_atoms:
+        providers_used["mix"] = "ffmpeg+rubberband+pyloudnorm"
 
     case_summaries: list[CaseEvalSummary] = []
     all_anomalies: list[AnomalyItem] = []

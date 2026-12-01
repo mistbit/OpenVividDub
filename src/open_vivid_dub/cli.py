@@ -17,6 +17,8 @@ from open_vivid_dub.atoms.dub import dub as run_dub
 from open_vivid_dub.atoms.dub import load_speaker_refs, verify_dub
 from open_vivid_dub.atoms.ingest import ingest as run_ingest
 from open_vivid_dub.atoms.ingest import verify_ingest
+from open_vivid_dub.atoms.mix import mix as run_mix
+from open_vivid_dub.atoms.mix import verify_mix
 from open_vivid_dub.atoms.separate import separate as run_separate
 from open_vivid_dub.atoms.separate import verify_separate
 from open_vivid_dub.atoms.transcribe import transcribe as run_transcribe
@@ -499,6 +501,71 @@ def dub_cmd(
             manifest_path=output_dir / "dub_manifest.json",
         )
         table = Table(title=f"Atom 05 Verification ({eval_res.status.value})")
+        table.add_column("Metric")
+        table.add_column("Value")
+        table.add_column("Threshold")
+        table.add_column("Status")
+        for m in eval_res.metrics:
+            val = f"{m.value}{(' ' + m.unit) if m.unit else ''}"
+            table.add_row(m.name, val, m.threshold or "—", _status_style(m.status))
+        console.print(table)
+        if eval_res.status == CheckStatus.FAIL:
+            raise typer.Exit(code=1)
+
+
+@app.command("mix")
+def mix_cmd(
+    dub_manifest: Annotated[
+        Path,
+        typer.Argument(help="Path to dub_manifest.json from Atom 05."),
+    ],
+    output_dir: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Output directory for dubbed_audio_48k.wav and aligned_<lang>.json.",
+        ),
+    ] = Path("work/06_mix"),
+    bgm: Annotated[
+        Path | None,
+        typer.Option("--bgm", help="Optional separated BGM WAV from Atom 02 for ducked mixing."),
+    ] = None,
+    translated: Annotated[
+        Path | None,
+        typer.Option("--translated", help="Optional translation_<lang>.json for source text."),
+    ] = None,
+    target_lufs: Annotated[
+        float,
+        typer.Option("--target-lufs", help="EBU R128 integrated loudness target (default -14.0)."),
+    ] = -14.0,
+    bgm_duck_db: Annotated[
+        float,
+        typer.Option("--bgm-duck-db", help="BGM ducking depth during speech in dB (default -8.0)."),
+    ] = -8.0,
+    verify: Annotated[
+        bool,
+        typer.Option("--verify/--no-verify", help="Run Atom 06 EBU R128 & overlap verification."),
+    ] = True,
+) -> None:
+    """Atom 06: Align dubbed segments, rubberband stretch, duck BGM, and master to -14 LUFS."""
+    res = run_mix(
+        dub_manifest,
+        output_dir,
+        bgm_path=bgm,
+        translated=translated,
+        target_lufs=target_lufs,
+        bgm_duck_db=bgm_duck_db,
+    )
+    console.print(
+        f"[green]Mixed[/green] {res.dubbed_audio_path} ({res.duration_sec:.2f}s, "
+        f"{res.integrated_lufs} LUFS, peak {res.true_peak_dbtp} dBFS, "
+        f"max speed {res.max_speed_ratio:.2f}x, {res.elapsed_sec}s)"
+    )
+
+    if verify:
+        eval_res = verify_mix(res, target_lufs=target_lufs)
+        table = Table(title=f"Atom 06 Verification ({eval_res.status.value})")
         table.add_column("Metric")
         table.add_column("Value")
         table.add_column("Threshold")

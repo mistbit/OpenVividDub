@@ -59,8 +59,15 @@
 
 ---
 
-## 6. 尚未开发与待验收环节（Upcoming Atoms）
+## 6. Atom `06_mix`（对齐变速 + BGM 压低 + 响度母带）
 
-- **Atom `05_dub`（可选商业升级）**：若需短剧级情绪爆发力与精准控速，可立即补充 `MiniMaxDubber` / `FishAudioDubber` 接入 `DUBBER_REGISTRY` 做同场回归对比。
-- **Atom `06_mix`**（下一步）：`librubberband`（`<= 1.20x` + 静音借位对齐）、BGM 自动压低（sidechain ducking）、EBU R128 `-14 LUFS` 响度与 `-1.0 dBTP` 真峰值母带混音。
-- **Atom `07_erase` / `08_render`**：待按原子顺序逐个实现并接入现有自动化评测器验收。
+| 编号 | 级别 | 现象 / 问题描述 | 实测数据 | 后续计划 |
+| :--- | :---: | :--- | :--- | :--- |
+| **MIX-01** | 低 | **高密度无间隙短剧连台词被迫 >1.25x 加速**：当本地 `Qwen3-TTS` 连续两句生成超时（如 `tc03` `seg_0005/0006` 超 `1.48x–1.54x`）且句间几乎无静音间隙时，静音借位上限用尽后 `06_mix` 会优先保证零重叠（`overlap=0`）并触发 `rubberband` 保共振峰加速至 `~1.43x`（触发 `WARN`）。 | 知识类全 `PASS`（`tc01=1.08x`、`tc02` 全链路从 `1.40x` 借位压到 `1.099x`）；短剧 `tc03/tc04` 零重叠、`-14.0 LUFS`，最大加速 `1.43x`（无变尖花栗鼠音） | 根治手段在于上游 `05_dub` 启用支持原生 `speed` 的商业 TTS（如 MiniMax / Fish Audio），或在 `04_translate` 对连续紧贴短剧句进一步收紧 `max_cps_ratio=1.10`。 |
+
+---
+
+## 7. 尚未开发与待验收环节（Upcoming Atoms）
+
+- **Atom `07_erase`**（下一步）：`RapidOCR` 字幕区检测 + 标题/水印/Logo 过滤（基于位置、面积、持续帧数）+ 本地 `fast` OpenCV 修复（预留云端 `clean` 接口）。
+- **Atom `08_render`**：480p–4K 自适应分辨率 ASS 字幕排版（支持横屏 `16:9` 与竖屏 `9:16` 短剧双语/单语样式）+ `ffmpeg-full` VideoToolbox 硬编成片 + 全链路端到端成片导出。
