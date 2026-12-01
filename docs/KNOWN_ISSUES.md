@@ -76,6 +76,18 @@
 
 ---
 
-## 8. 尚未开发与待验收环节（Upcoming Atoms）
+## 8. Atom `08_render` 与全 8 步端到端成片验收（Completed）
 
-- **Atom `08_render`**（最后一块拼图！）：480p–4K 自适应分辨率 ASS 字幕排版（支持 `16:9` 横屏与 `9:16` 竖屏短剧单语/双语样式）+ `ffmpeg-full` VideoToolbox 硬编成片 + **全 8 步一键端到端成片视频导出（`01 → 02 → 03 → 04 → 05 → 06 → 07 → 08`）**！
+- **8 / 8 原子能力全部打通并通过全链路端到端成片验证**：
+  - `tc02_knowledge_bgm_codeswitch`（`16:9` 720p 带硬字幕 + 配乐 + 角标）完整 8 步一键实测（`01 → 02 → 03 → 04 → 05 → 06 → 07a → 07b → 08`）：总耗时 `198.7s`，API 总费用 `¥0.0030`；`08_render` 5/5 项全 `PASS`（`1280x720`、`av_duration_drift_ms = 0.0 ms`、`0` 重叠、`0` 超行）。
+  - `tc05_drama_dynamic_hardsub`（`9:16` 竖屏短剧）字幕本地化全链路（`04 → 07a → 07b → 08`）：总耗时 `40.3s`，API 总费用 `¥0.0018`；`08_render` 5/5 项全 `PASS`（`720x1280`、`av_duration_drift_ms = 11.7 ms`、`0` 重叠、`0` 超行）。
+  - 提供一键端到端入口 `ovd run <video> --solution full|dub|sub`（分别对应 VividDub 全套配音+字幕、纯配音、纯字幕本地化 3 套方案）。
+
+## 9. 商业化进阶升级路线（Optional Production Upgrades）
+
+| 优先级 | 方向 | 说明 |
+| :---: | :--- | :--- |
+| **P1** | **短剧商业级情绪克隆 TTS（`DUB-01/02`）** | 在 `DUBBER_REGISTRY` 接入 **MiniMax Speech-2.6-HD** 或 **Fish Audio S1**，解锁显式 `emotion` 与精准 `speed` 控速（约 `¥0.10–0.35/分钟`）。 |
+| **P1** | **直连非脱敏翻译 API（`TRN-01`）** | 生产短剧切换直连 DeepSeek / Moonshot / OpenAI 官方 API，避免中转站 PII 脱敏导致中文角色名残留。 |
+| **P2** | **纯底片级神经字幕擦除（`ERS-01`）** | 在 `SUB_ERASER_REGISTRY` 接入 `mode="clean"`（阿里云 IMS / Modal ProPainter），满足不覆盖新字幕的纯无字洁净底片需求。 |
+| **P3** | **多语种扩展 & Web/批量任务队列** | 扩展 `zh → es / ja / ko / fr / de` 多语种，及可选 FastAPI + 任务队列 / 前端审核台（对字幕和单句配音支持人工微调重渲染）。 |

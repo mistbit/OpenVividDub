@@ -22,6 +22,8 @@ from open_vivid_dub.atoms.ingest import ingest as run_ingest
 from open_vivid_dub.atoms.ingest import verify_ingest
 from open_vivid_dub.atoms.mix import mix as run_mix
 from open_vivid_dub.atoms.mix import verify_mix
+from open_vivid_dub.atoms.render import render as run_render
+from open_vivid_dub.atoms.render import verify_render
 from open_vivid_dub.atoms.separate import separate as run_separate
 from open_vivid_dub.atoms.separate import verify_separate
 from open_vivid_dub.atoms.transcribe import transcribe as run_transcribe
@@ -36,6 +38,7 @@ from open_vivid_dub.bench.synthesizer import create_synthetic_video
 from open_vivid_dub.bench.tiers import TierName, fetch_tier
 from open_vivid_dub.config import get_settings
 from open_vivid_dub.media_tools import resolve_ffmpeg, resolve_ffprobe
+from open_vivid_dub.pipeline import SolutionMode, run_pipeline
 from open_vivid_dub.providers.dubbers import DUBBER_REGISTRY
 from open_vivid_dub.providers.erasers import SUB_DETECTOR_REGISTRY, SUB_ERASER_REGISTRY
 from open_vivid_dub.providers.separators import SEPARATOR_REGISTRY
@@ -700,6 +703,143 @@ def erase_cmd(
         console.print(table)
         if eval_res.status == CheckStatus.FAIL:
             raise typer.Exit(code=1)
+
+
+@app.command("render")
+def render_cmd(
+    video_path: Annotated[
+        Path,
+        typer.Argument(help="Clean video (from Atom 07) or source video file."),
+    ],
+    output_dir: Annotated[
+        Path,
+        typer.Option("--output", "-o", help="Output directory for final MP4, SRT & ASS."),
+    ] = Path("work/08_render"),
+    audio: Annotated[
+        Path | None,
+        typer.Option("--audio", help="Optional dubbed master WAV from Atom 06."),
+    ] = None,
+    subtitles: Annotated[
+        Path | None,
+        typer.Option("--subtitles", "-s", help="Optional aligned_<lang>.json or translation JSON."),
+    ] = None,
+    bilingual: Annotated[
+        bool,
+        typer.Option("--bilingual/--monolingual", help="Render bilingual target+source subtitles."),
+    ] = False,
+    burn_subtitles: Annotated[
+        bool,
+        typer.Option("--burn/--no-burn", help="Burn ASS subtitles into video frames."),
+    ] = True,
+    box_backdrop: Annotated[
+        bool,
+        typer.Option("--box-backdrop/--no-box-backdrop", help="Use dark translucent subtitle box."),
+    ] = False,
+    verify: Annotated[
+        bool,
+        typer.Option("--verify/--no-verify", help="Run Atom 08 A/V sync & ASS hygiene checks."),
+    ] = True,
+) -> None:
+    """Atom 08: Generate resolution-adaptive ASS/SRT and render final dubbed MP4."""
+    from open_vivid_dub.schemas import SubtitleStyle
+
+    style = SubtitleStyle(bilingual=bilingual)
+    res = run_render(
+        video_path,
+        output_dir,
+        audio_path=audio,
+        aligned_doc=subtitles,
+        style=style,
+        burn_subtitles=burn_subtitles,
+        box_backdrop=box_backdrop,
+    )
+    console.print(
+        f"[green]Rendered[/green] {res.output_video_path} "
+        f"({res.width}x{res.height}, {res.duration_sec:.2f}s, {res.elapsed_sec}s)"
+    )
+
+    if verify:
+        eval_res = verify_render(res)
+        table = Table(title=f"Atom 08 Verification ({eval_res.status.value})")
+        table.add_column("Metric")
+        table.add_column("Value")
+        table.add_column("Threshold")
+        table.add_column("Status")
+        for m in eval_res.metrics:
+            val = f"{m.value}{(' ' + m.unit) if m.unit else ''}"
+            table.add_row(m.name, val, m.threshold or "—", _status_style(m.status))
+        console.print(table)
+        if eval_res.status == CheckStatus.FAIL:
+            raise typer.Exit(code=1)
+
+
+@app.command("run")
+def run_pipeline_cmd(
+    source: Annotated[
+        str,
+        typer.Argument(help="Local video path or URL to localize end-to-end."),
+    ],
+    output_dir: Annotated[
+        Path,
+        typer.Option("--output", "-o", help="Output workspace directory for all 8 stages."),
+    ] = Path("work/run_output"),
+    solution: Annotated[
+        str,
+        typer.Option(
+            "--solution",
+            help="Localization mode: full (dub+sub), dub (voice only), or sub (subtitles only).",
+        ),
+    ] = "full",
+    source_lang: Annotated[
+        str,
+        typer.Option("--source-lang", help="Source language code (default zh)."),
+    ] = "zh",
+    target_lang: Annotated[
+        str,
+        typer.Option("--target-lang", "-t", help="Target language code (default en)."),
+    ] = "en",
+    category: Annotated[
+        str,
+        typer.Option("--category", "-c", help="Content genre: knowledge | drama | mixed."),
+    ] = "knowledge",
+    bilingual: Annotated[
+        bool,
+        typer.Option("--bilingual/--monolingual", help="Burn bilingual subtitles."),
+    ] = False,
+    box_backdrop: Annotated[
+        bool,
+        typer.Option("--box-backdrop/--no-box-backdrop", help="Use translucent box behind subs."),
+    ] = False,
+    diarize: Annotated[
+        bool,
+        typer.Option("--diarize/--no-diarize", help="Enable multi-speaker diarization."),
+    ] = True,
+) -> None:
+    """Run the full 8-atom end-to-end video localization pipeline (`full`, `dub`, or `sub`)."""
+    sol = solution.lower()
+    if sol not in {"full", "dub", "sub"}:
+        raise typer.BadParameter("solution must be one of: full, dub, sub")
+    cat = category.lower()
+    if cat not in {"knowledge", "drama", "mixed"}:
+        raise typer.BadParameter("category must be one of: knowledge, drama, mixed")
+
+    sol_typed: SolutionMode = sol  # type: ignore[assignment]
+    res = run_pipeline(
+        source,
+        output_dir,
+        solution=sol_typed,
+        source_lang=source_lang,
+        target_lang=target_lang,
+        category=cat,  # type: ignore[arg-type]
+        diarize=diarize,
+        bilingual=bilingual,
+        box_backdrop=box_backdrop,
+    )
+    console.print(
+        f"[bold green]Pipeline complete ({res.solution})[/bold green] -> {res.final_video_path}\n"
+        f"  Steps: {' -> '.join(res.steps_executed)}\n"
+        f"  Elapsed: {res.total_elapsed_sec:.2f}s | Est. API Cost: ¥{res.estimated_cost_cny:.4f}"
+    )
 
 
 @bench_app.command("list")

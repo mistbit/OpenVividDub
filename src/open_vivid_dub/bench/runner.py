@@ -8,8 +8,9 @@ from pathlib import Path
 
 from open_vivid_dub.atoms.dub import dub, verify_dub
 from open_vivid_dub.atoms.erase import detect_subs, erase, verify_detect_subs, verify_erase
-from open_vivid_dub.atoms.ingest import ingest, verify_ingest
+from open_vivid_dub.atoms.ingest import ingest, probe_media, verify_ingest
 from open_vivid_dub.atoms.mix import mix, verify_mix
+from open_vivid_dub.atoms.render import render, verify_render
 from open_vivid_dub.atoms.separate import separate, verify_separate
 from open_vivid_dub.atoms.transcribe import transcribe, verify_transcribe
 from open_vivid_dub.atoms.translate import translate, verify_translate
@@ -36,7 +37,9 @@ from open_vivid_dub.schemas import (
     CaseEvalSummary,
     CheckStatus,
     DubManifest,
+    EraseResult,
     IngestResult,
+    MixResult,
     SeparateResult,
     SpeakerRef,
     SubtitleMaskDoc,
@@ -53,6 +56,7 @@ IMPLEMENTED_ATOMS = (
     "mix",
     "detect_subs",
     "erase",
+    "render",
 )
 
 
@@ -114,7 +118,9 @@ def _run_case_atoms(
     transcript_doc: TranscriptDoc | None = None
     translated_doc: TranslatedDoc | None = None
     dub_manifest: DubManifest | None = None
+    mix_res: MixResult | None = None
     mask_doc: SubtitleMaskDoc | None = None
+    erase_res: EraseResult | None = None
 
     for atom in atoms:
         if atom == "ingest":
@@ -417,6 +423,63 @@ def _run_case_atoms(
                 gt_mask_path=case.ground_truth_files.get("subtitle_masks"),
             )
             atom_results.append(eval_res)
+        elif atom == "render":
+            if case.spec.aspect_ratio == "audio":
+                atom_results.append(
+                    AtomEvalResult(
+                        atom="render",
+                        status=CheckStatus.SKIP,
+                        anomalies=[
+                            AnomalyItem(
+                                case_id=case.spec.id,
+                                atom="render",
+                                location="input",
+                                reason="Audio-only case skipped for video rendering.",
+                                severity=CheckStatus.SKIP,
+                            )
+                        ],
+                    )
+                )
+                continue
+
+            if erase_res is not None:
+                vid_for_render = Path(erase_res.clean_video_path)
+            elif case.ground_truth_files.get("clean_video") is not None:
+                vid_for_render = case.ground_truth_files["clean_video"]
+            elif ingest_res is not None:
+                vid_for_render = Path(ingest_res.video_path)
+            else:
+                vid_for_render = case.input_media
+
+            audio_for_render = Path(mix_res.dubbed_audio_path) if mix_res is not None else None
+            sub_doc_in: Path | TranslatedDoc | None = None
+            if mix_res is not None:
+                sub_doc_in = Path(mix_res.aligned_doc_path)
+            elif translated_doc is not None:
+                sub_doc_in = translated_doc
+            elif case.ground_truth_files.get("translation_en") is not None:
+                sub_doc_in = case.ground_truth_files["translation_en"]
+
+            src_info = probe_media(vid_for_render)
+            exp_w = src_info.video.width if src_info.video else None
+            exp_h = src_info.video.height if src_info.video else None
+
+            render_res = render(
+                vid_for_render,
+                case_work / "08_render",
+                audio_path=audio_for_render,
+                aligned_doc=sub_doc_in,
+                burn_subtitles=sub_doc_in is not None,
+                box_backdrop=(case.spec.category == "drama" and case.spec.aspect_ratio == "9:16"),
+            )
+            eval_res = verify_render(
+                render_res,
+                case_id=case.spec.id,
+                expected_width=exp_w,
+                expected_height=exp_h,
+                max_av_drift_ms=case.spec.thresholds.ingest_av_drift_max_ms,
+            )
+            atom_results.append(eval_res)
         else:
             atom_results.append(
                 AtomEvalResult(
@@ -522,6 +585,9 @@ def run_benchmark(
         erase_name = erase_provider or get_settings().erase_provider
         sub_eraser_instance = SUB_ERASER_REGISTRY.create(erase_name)
         providers_used["erase"] = erase_name
+
+    if "render" in selected_atoms:
+        providers_used["render"] = "ffmpeg+libass+videotoolbox"
 
     case_summaries: list[CaseEvalSummary] = []
     all_anomalies: list[AnomalyItem] = []
