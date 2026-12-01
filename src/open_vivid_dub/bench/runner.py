@@ -6,6 +6,7 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
+from open_vivid_dub.atoms.dub import dub, verify_dub
 from open_vivid_dub.atoms.ingest import ingest, verify_ingest
 from open_vivid_dub.atoms.separate import separate, verify_separate
 from open_vivid_dub.atoms.transcribe import transcribe, verify_transcribe
@@ -13,9 +14,15 @@ from open_vivid_dub.atoms.translate import translate, verify_translate
 from open_vivid_dub.bench.loader import CaseAvailability, discover_cases
 from open_vivid_dub.bench.report import save_report
 from open_vivid_dub.config import get_settings
-from open_vivid_dub.providers.base import BaseSeparator, BaseTranscriber, BaseTranslator
+from open_vivid_dub.providers.base import (
+    BaseDubber,
+    BaseSeparator,
+    BaseTranscriber,
+    BaseTranslator,
+)
+from open_vivid_dub.providers.dubbers import DUBBER_REGISTRY
 from open_vivid_dub.providers.separators import SEPARATOR_REGISTRY
-from open_vivid_dub.providers.transcribers import TRANSCRIBER_REGISTRY
+from open_vivid_dub.providers.transcribers import TRANSCRIBER_REGISTRY, extract_speaker_refs
 from open_vivid_dub.providers.translators import TRANSLATOR_REGISTRY
 from open_vivid_dub.schemas import (
     AnomalyItem,
@@ -25,10 +32,12 @@ from open_vivid_dub.schemas import (
     CheckStatus,
     IngestResult,
     SeparateResult,
+    SpeakerRef,
     TranscriptDoc,
+    TranslatedDoc,
 )
 
-IMPLEMENTED_ATOMS = ("ingest", "separate", "transcribe", "translate")
+IMPLEMENTED_ATOMS = ("ingest", "separate", "transcribe", "translate", "dub")
 
 
 def _current_git_sha(cwd: Path) -> str:
@@ -62,8 +71,10 @@ def _run_case_atoms(
     separator_instance: BaseSeparator | None = None,
     transcriber_instance: BaseTranscriber | None = None,
     translator_instance: BaseTranslator | None = None,
+    dubber_instance: BaseDubber | None = None,
     diarize: bool = True,
     enable_llm_judge: bool = False,
+    dub_eval_wer_sim: bool = True,
 ) -> CaseEvalSummary:
     if not case.is_ready or case.input_media is None:
         return CaseEvalSummary(
@@ -83,6 +94,7 @@ def _run_case_atoms(
     ingest_res: IngestResult | None = None
     sep_res: SeparateResult | None = None
     transcript_doc: TranscriptDoc | None = None
+    translated_doc: TranslatedDoc | None = None
 
     for atom in atoms:
         if atom == "ingest":
@@ -182,6 +194,91 @@ def _run_case_atoms(
                 enable_llm_judge=enable_llm_judge,
             )
             atom_results.append(eval_res)
+        elif atom == "dub":
+            dub_tr_in: TranslatedDoc | Path | None = (
+                translated_doc
+                if translated_doc is not None
+                else case.ground_truth_files.get("translation_en")
+            )
+            if dub_tr_in is None:
+                atom_results.append(
+                    AtomEvalResult(
+                        atom="dub",
+                        status=CheckStatus.SKIP,
+                        anomalies=[
+                            AnomalyItem(
+                                case_id=case.spec.id,
+                                atom="dub",
+                                location="input",
+                                reason=(
+                                    "No translation available (run `-a translate -a dub` "
+                                    "or provide GT translation_en.json)."
+                                ),
+                                severity=CheckStatus.SKIP,
+                            )
+                        ],
+                    )
+                )
+                continue
+
+            dub_dir = case_work / "05_dub"
+            refs: list[SpeakerRef] = []
+            if transcript_doc is not None and transcript_doc.speaker_refs:
+                refs = list(transcript_doc.speaker_refs)
+            else:
+                if sep_res is not None:
+                    vocals_for_refs = Path(sep_res.vocals_path)
+                elif case.ground_truth_files.get("vocals") is not None:
+                    vocals_for_refs = case.ground_truth_files["vocals"]
+                else:
+                    if ingest_res is None:
+                        ingest_res = ingest(case.input_media, case_work / "01_ingest")
+                    vocals_for_refs = Path(ingest_res.audio_48k_path)
+
+                gt_tr_path = case.ground_truth_files.get("transcript")
+                if gt_tr_path is not None and gt_tr_path.exists():
+                    gt_tr_doc = TranscriptDoc.model_validate_json(
+                        gt_tr_path.read_text(encoding="utf-8")
+                    )
+                    refs = extract_speaker_refs(vocals_for_refs, gt_tr_doc.segments, dub_dir)
+
+            if not refs:
+                atom_results.append(
+                    AtomEvalResult(
+                        atom="dub",
+                        status=CheckStatus.SKIP,
+                        anomalies=[
+                            AnomalyItem(
+                                case_id=case.spec.id,
+                                atom="dub",
+                                location="speaker_refs",
+                                reason="No speaker reference clips available for dubbing.",
+                                severity=CheckStatus.SKIP,
+                            )
+                        ],
+                    )
+                )
+                continue
+
+            dub_manifest = dub(
+                dub_tr_in,
+                refs,
+                dub_dir,
+                dubber_instance=dubber_instance,
+                release_memory=False,
+            )
+            eval_res = verify_dub(
+                dub_manifest,
+                speaker_refs=refs,
+                case_id=case.spec.id,
+                max_roundtrip_wer=case.spec.thresholds.dub_roundtrip_wer_max,
+                min_speaker_sim=case.spec.thresholds.dub_speaker_sim_min,
+                max_duration_ratio=case.spec.thresholds.translate_max_cps_ratio,
+                compute_wer=dub_eval_wer_sim,
+                compute_sim=dub_eval_wer_sim,
+                manifest_path=dub_dir / "dub_manifest.json",
+            )
+            atom_results.append(eval_res)
         else:
             atom_results.append(
                 AtomEvalResult(
@@ -222,8 +319,11 @@ def run_benchmark(
     asr_provider: str | None = None,
     translate_provider: str | None = None,
     translate_model: str | None = None,
+    dub_provider: str | None = None,
+    dub_model: str | None = None,
     diarize: bool = True,
     enable_llm_judge: bool = False,
+    dub_eval_wer_sim: bool = True,
 ) -> tuple[BenchmarkRunSummary, Path, Path]:
     """Execute specified atoms across discovered cases and persist summary.json + report.md."""
     root = benchmarks_root.resolve()
@@ -261,6 +361,15 @@ def run_benchmark(
         tr_instance = TRANSLATOR_REGISTRY.create(tr_name, **tr_kw)
         providers_used["translate"] = f"{tr_name}:{getattr(tr_instance, 'model', 'default')}"
 
+    dub_instance: BaseDubber | None = None
+    if "dub" in selected_atoms:
+        dub_name = dub_provider or get_settings().dub_provider
+        dub_kw: dict[str, object] = {}
+        if dub_model is not None:
+            dub_kw["model_id"] = dub_model
+        dub_instance = DUBBER_REGISTRY.create(dub_name, **dub_kw)
+        providers_used["dub"] = f"{dub_name}:{getattr(dub_instance, 'model_id', 'default')}"
+
     case_summaries: list[CaseEvalSummary] = []
     all_anomalies: list[AnomalyItem] = []
 
@@ -273,8 +382,10 @@ def run_benchmark(
                 separator_instance=sep_instance,
                 transcriber_instance=asr_instance,
                 translator_instance=tr_instance,
+                dubber_instance=dub_instance,
                 diarize=diarize,
                 enable_llm_judge=enable_llm_judge,
+                dub_eval_wer_sim=dub_eval_wer_sim,
             )
             case_summaries.append(cs)
             for atom_res in cs.atom_results:
@@ -284,6 +395,8 @@ def run_benchmark(
             sep_instance.unload()  # type: ignore[attr-defined]
         if asr_instance is not None and hasattr(asr_instance, "unload"):
             asr_instance.unload()  # type: ignore[attr-defined]
+        if dub_instance is not None and hasattr(dub_instance, "release"):
+            dub_instance.release()  # type: ignore[attr-defined]
 
     # Sort anomalies: FAIL first, then WARN, then SKIP
     severity_rank = {

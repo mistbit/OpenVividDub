@@ -48,7 +48,19 @@
 
 ---
 
-## 5. 尚未开发与待验收环节（Upcoming Atoms）
+## 5. Atom `05_dub`（零样本跨语种音色克隆配音）
 
-- **Atom `05_dub`**（下一步）：基于 Atom `03_transcribe` 提取的纯净 `speaker_refs/*.wav`，实测本地 MLX `Qwen3-TTS` 零样本跨语种克隆英文的音色相似度（`SIM >= 0.72`）、回译 `WER <= 8%` 与情绪还原度，并据此决定是否接入云端 MiniMax / Fish Audio / ElevenLabs。
-- **Atom `06_mix` / `07_erase` / `08_render`**：待按原子顺序逐个实现并接入现有 8 维自动化评测器验收。
+| 编号 | 级别 | 现象 / 问题描述 | 实测数据 | 后续计划 |
+| :--- | :---: | :--- | :--- | :--- |
+| **DUB-01** | 高（短剧） | **本地开源模型短剧情绪爆发力不足**：`Qwen3-TTS-12Hz-1.7B-Base-8bit`（`x-vector` 模式）在知识口播（`tc01`/`tc02`）与多人清晰对话（`tc03`）上口音纯正、发音清晰且声纹相似度达标（`SIM 0.67–0.73`），但仅支持静态音色向量、不支持逐句情绪指令，面对高情绪短剧台词（怒斥/急促反问/哭腔）语调偏平稳播客感。 | `tc01` `SIM=0.671`、`tc02` `WER=0.0%`、`tc03` 3 人 `SIM=0.728`、`tc04` `WER=2.5%`；但 `tc04` 实听情绪张力弱于原声 | 知识口播默认使用免费本地 `qwen3_mlx`；商业短剧建议接入支持 `voice_clone + emotion + speed` 的商业 API（首选 **MiniMax Speech-2.6-HD** 或 **Fish Audio S1**，预留 `DUBBER_REGISTRY` 一行热插拔）。 |
+| **DUB-02** | 中 | **本地 `Qwen3-TTS-Base` 暂无原生 `speed` 控速参数**：`mlx-audio` 的 `qwen3_tts` 当前 `speed` 参数未生效，短剧快节奏台词在自然朗读下容易超出原时间窗 `1.3x–1.5x`，给下游 `06_mix` 的 `librubberband` 带来变速压力。 | `tc03` `duration_ratio_p95 = 1.516x`、`tc04` `1.417x`（知识口播 `tc02` `0.85x`、`tc01` 经 Atom 04 控长后可压到 `~1.15x`） | 1) 商业短剧切换带精确 `speed` 参数的 MiniMax / Fish Audio API；2) 下游 `06_mix` 优先利用句间静音借位（pause borrowing）+ `<=1.20x` 无损变速兜底。 |
+| **DUB-03** | 中 | **`Qwen3-TTS ICL` 模式对参考音底噪高度敏感**：`qwen3_mlx_icl` 虽可将清晰人声跨语种 `SIM` 从 `0.67` 提升到 `0.756`，但会带入轻微中式英语口音；且参考音若含未分离背景音乐或截断不干净，会把配乐甚至残留中文字直接克隆到英文开头。 | `tc04` 原始未分离音频下 `ICL` 开头出现幻觉配乐与残留中文字；同条件下 `x-vector` 100% 干净零串扰 | 默认锁定 `x-vector`（`qwen3_mlx`）；`qwen3_mlx_icl` 仅作为可选配置，要求前置必须经过 Atom `02_separate` 纯净分离。 |
+| **DUB-04** | 低 | **`Chatterbox-Turbo-8bit` 跨语种音色退化 & `tc04` 真值说话人标签复用**：`Chatterbox-Turbo` 虽速度极快（~3.4x 实时）且时长拟合极好（`1.04x–1.17x`），但中→英跨语种 `SIM` 仅 `0.43–0.53`、发音抖动（`tc03` `WER=13.08%`），已淘汰并清理权重。另 `tc04` 基准由 8 段不同 CH-SIMS 电影剪辑拼成、标签交替复用 `SPEAKER_00/01` 且未做 BGM 分离，导致其独立 `SIM` 指标失真。 | `chatterbox_mlx`: `tc01 SIM=0.433`、`tc03 SIM=0.527 / WER=13.08%` | 本地默认保留 `qwen3_mlx`；后续跑 `tc04` 音色评估时应串联 `02_separate -> 03_transcribe -> 04_translate -> 05_dub` 以避免多片源标签混拼。 |
+
+---
+
+## 6. 尚未开发与待验收环节（Upcoming Atoms）
+
+- **Atom `05_dub`（可选商业升级）**：若需短剧级情绪爆发力与精准控速，可立即补充 `MiniMaxDubber` / `FishAudioDubber` 接入 `DUBBER_REGISTRY` 做同场回归对比。
+- **Atom `06_mix`**（下一步）：`librubberband`（`<= 1.20x` + 静音借位对齐）、BGM 自动压低（sidechain ducking）、EBU R128 `-14 LUFS` 响度与 `-1.0 dBTP` 真峰值母带混音。
+- **Atom `07_erase` / `08_render`**：待按原子顺序逐个实现并接入现有自动化评测器验收。

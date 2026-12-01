@@ -1,19 +1,253 @@
-"""Atom 05 (`dub`) evaluator: Acoustic hygiene, duration fit, round-trip WER & SIM/MOS."""
+"""Atom 05 (`dub`) evaluator: Acoustic hygiene, duration fit, round-trip WER & WeSpeaker SIM."""
 
 from __future__ import annotations
 
+import gc
+import re
 import wave
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
+from open_vivid_dub.config import Settings, get_settings
 from open_vivid_dub.schemas import (
     AnomalyItem,
     AtomEvalResult,
     CheckStatus,
     DubManifest,
     MetricItem,
+    SpeakerRef,
 )
+
+_DEFAULT_ROUNDTRIP_ASR_MODEL = "mlx-community/Qwen3-ASR-1.7B-8bit"
+_DEFAULT_SPEAKER_EMB_MODEL = "pyannote/wespeaker-voxceleb-resnet34-LM"
+
+_SMALL_NUM_WORDS: dict[str, str] = {
+    "0": "zero",
+    "1": "one",
+    "2": "two",
+    "3": "three",
+    "4": "four",
+    "5": "five",
+    "6": "six",
+    "7": "seven",
+    "8": "eight",
+    "9": "nine",
+    "10": "ten",
+    "11": "eleven",
+    "12": "twelve",
+    "13": "thirteen",
+    "14": "fourteen",
+    "15": "fifteen",
+    "16": "sixteen",
+    "17": "seventeen",
+    "18": "eighteen",
+    "19": "nineteen",
+    "20": "twenty",
+    "30": "thirty",
+}
+
+
+def normalize_english_for_wer(text: str) -> list[str]:
+    """Normalize English text into word tokens for round-trip ASR WER evaluation."""
+    s = (text or "").lower()
+    s = (
+        s.replace("\u2019", "'")
+        .replace("\u2018", "'")
+        .replace("\u2014", " ")
+        .replace("\u2013", " ")
+    )
+    s = re.sub(r"(?<=\d),(?=\d)", "", s)
+    s = s.replace("-", " ")
+    s = re.sub(r"[^a-z0-9'\s]", " ", s)
+    tokens: list[str] = []
+    for tok in s.split():
+        cleaned = tok.strip("'")
+        if not cleaned:
+            continue
+        tokens.append(_SMALL_NUM_WORDS.get(cleaned, cleaned))
+    return tokens
+
+
+def compute_english_wer(hypothesis: str, reference: str) -> float:
+    """Compute normalized word error rate between ASR hypothesis and target dubbing text."""
+    ref_toks = normalize_english_for_wer(reference)
+    hyp_toks = normalize_english_for_wer(hypothesis)
+    if not ref_toks:
+        return 0.0 if not hyp_toks else 1.0
+    m, n = len(ref_toks), len(hyp_toks)
+    dp = list(range(n + 1))
+    for i in range(1, m + 1):
+        prev = dp[0]
+        dp[0] = i
+        r_tok = ref_toks[i - 1]
+        for j in range(1, n + 1):
+            cur = dp[j]
+            cost = 0 if r_tok == hyp_toks[j - 1] else 1
+            dp[j] = min(dp[j] + 1, dp[j - 1] + 1, prev + cost)
+            prev = cur
+    return round(float(dp[n] / m), 4)
+
+
+def _load_wav_mono_16k(wav_path: Path) -> np.ndarray:
+    """Load a PCM WAV as 16kHz float32 mono array using stdlib wave + scipy resampling."""
+    from math import gcd
+
+    from scipy.signal import resample_poly  # type: ignore[import-untyped]
+
+    with wave.open(str(wav_path), "rb") as wf:
+        sr = wf.getframerate()
+        n_ch = wf.getnchannels()
+        sw = wf.getsampwidth()
+        raw = wf.readframes(wf.getnframes())
+    if not raw:
+        return np.zeros(0, dtype=np.float32)
+    if sw == 2:
+        arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    elif sw == 4:
+        arr = np.frombuffer(raw, dtype=np.int32).astype(np.float32) / 2147483648.0
+    else:
+        raise ValueError(f"Unsupported WAV sample width {sw} bytes in {wav_path}")
+    if n_ch > 1:
+        arr = arr.reshape(-1, n_ch).mean(axis=1, dtype=np.float32)
+    if sr != 16000 and arr.size > 0:
+        g = gcd(int(sr), 16000)
+        arr = resample_poly(arr, 16000 // g, int(sr) // g).astype(np.float32)
+    return np.ascontiguousarray(arr, dtype=np.float32)
+
+
+def compute_roundtrip_wers(
+    manifest: DubManifest,
+    *,
+    asr_model_id: str = _DEFAULT_ROUNDTRIP_ASR_MODEL,
+) -> dict[str, float]:
+    """Transcribe synthesized English WAVs via local MLX Qwen3-ASR to measure round-trip WER."""
+    if not manifest.segments:
+        return {}
+    from mlx_audio.stt import load as load_stt  # type: ignore[import-untyped]
+
+    lang_map = {
+        "en": "English",
+        "zh": "Chinese",
+        "ja": "Japanese",
+        "ko": "Korean",
+        "es": "Spanish",
+        "fr": "French",
+        "de": "German",
+    }
+    asr_lang = lang_map.get(manifest.target_lang.lower(), "English")
+    model = load_stt(asr_model_id)
+    wers: dict[str, float] = {}
+    try:
+        for seg in manifest.segments:
+            p = Path(seg.audio_path)
+            if not p.exists() or p.stat().st_size == 0:
+                continue
+            res: Any = model.generate(str(p), language=asr_lang)
+            hyp = str(getattr(res, "text", res) or "").strip()
+            wers[seg.segment_id] = compute_english_wer(hyp, seg.text)
+    finally:
+        del model
+        gc.collect()
+        try:
+            import mlx.core as mx  # type: ignore[import-untyped]
+
+            mx.clear_cache()
+        except Exception:
+            pass
+    return wers
+
+
+def compute_speaker_cosine_sims(
+    manifest: DubManifest,
+    speaker_refs: list[SpeakerRef],
+    *,
+    settings: Settings | None = None,
+) -> dict[str, float]:
+    """Compute cross-lingual WeSpeaker ResNet34-LM cosine similarity between ref & dubbed clips."""
+    if not manifest.segments or not speaker_refs:
+        return {}
+    import torch
+    from pyannote.audio.pipelines.speaker_verification import (  # type: ignore[import-untyped]
+        PretrainedSpeakerEmbedding,
+    )
+
+    cfg = settings or get_settings()
+    emb_model = PretrainedSpeakerEmbedding(_DEFAULT_SPEAKER_EMB_MODEL, token=cfg.hf_token)
+
+    def _embed(path: Path, model_fn: Any) -> np.ndarray | None:
+        arr = _load_wav_mono_16k(path)
+        if arr.size < 1600:
+            return None
+        if arr.size < 8000:
+            arr = np.pad(arr, (0, 8000 - arr.size))
+        tensor = torch.from_numpy(arr[None, None, :])
+        vec = np.asarray(model_fn(tensor), dtype=np.float32).reshape(-1)
+        norm = float(np.linalg.norm(vec))
+        if norm < 1e-8 or not np.isfinite(norm):
+            return None
+        return vec / norm
+
+    sims: dict[str, float] = {}
+    try:
+        ref_embs: dict[str, np.ndarray] = {}
+        fallback_emb: np.ndarray | None = None
+        for ref in speaker_refs:
+            rp = Path(ref.audio_path)
+            if rp.exists():
+                vec = _embed(rp, emb_model)
+                if vec is not None:
+                    ref_embs[ref.speaker_id] = vec
+                    if fallback_emb is None:
+                        fallback_emb = vec
+
+        if not ref_embs:
+            return {}
+
+        for seg in manifest.segments:
+            p = Path(seg.audio_path)
+            ref_vec = ref_embs.get(seg.speaker_id, fallback_emb)
+            if ref_vec is None or not p.exists() or p.stat().st_size == 0:
+                continue
+            dub_vec = _embed(p, emb_model)
+            if dub_vec is not None:
+                sims[seg.segment_id] = round(float(np.dot(ref_vec, dub_vec)), 4)
+    finally:
+        del emb_model
+        gc.collect()
+    return sims
+
+
+def enrich_dub_metrics(
+    manifest: DubManifest,
+    speaker_refs: list[SpeakerRef] | None = None,
+    *,
+    compute_wer: bool = True,
+    compute_sim: bool = True,
+    manifest_path: Path | None = None,
+    settings: Settings | None = None,
+) -> DubManifest:
+    """Populate `roundtrip_wer` and `speaker_sim` on each DubSegment and optionally persist JSON."""
+    wers = compute_roundtrip_wers(manifest) if compute_wer else {}
+    sims = (
+        compute_speaker_cosine_sims(manifest, speaker_refs, settings=settings)
+        if (compute_sim and speaker_refs)
+        else {}
+    )
+    updated_segs = [
+        seg.model_copy(
+            update={
+                "roundtrip_wer": wers.get(seg.segment_id, seg.roundtrip_wer),
+                "speaker_sim": sims.get(seg.segment_id, seg.speaker_sim),
+            }
+        )
+        for seg in manifest.segments
+    ]
+    enriched = manifest.model_copy(update={"segments": updated_segs})
+    if manifest_path is not None:
+        manifest_path.write_text(enriched.model_dump_json(indent=2), encoding="utf-8")
+    return enriched
 
 
 def _inspect_wav_hygiene(wav_path: Path) -> tuple[float, float, float]:
@@ -134,6 +368,20 @@ def evaluate_dub(
                 )
         if seg.speaker_sim is not None:
             sims.append(seg.speaker_sim)
+            if seg.speaker_sim < min_speaker_sim:
+                anomalies.append(
+                    AnomalyItem(
+                        case_id=case_id,
+                        atom="dub",
+                        location=seg.segment_id,
+                        reason=(
+                            f"Low cross-lingual speaker SIM {seg.speaker_sim:.3f} "
+                            f"< {min_speaker_sim:.2f}"
+                        ),
+                        severity=CheckStatus.WARN,
+                        artifact_path=str(p),
+                    )
+                )
 
     metrics.append(
         MetricItem(

@@ -13,6 +13,8 @@ from rich.console import Console
 from rich.table import Table
 
 from open_vivid_dub import __version__
+from open_vivid_dub.atoms.dub import dub as run_dub
+from open_vivid_dub.atoms.dub import load_speaker_refs, verify_dub
 from open_vivid_dub.atoms.ingest import ingest as run_ingest
 from open_vivid_dub.atoms.ingest import verify_ingest
 from open_vivid_dub.atoms.separate import separate as run_separate
@@ -29,6 +31,7 @@ from open_vivid_dub.bench.synthesizer import create_synthetic_video
 from open_vivid_dub.bench.tiers import TierName, fetch_tier
 from open_vivid_dub.config import get_settings
 from open_vivid_dub.media_tools import resolve_ffmpeg, resolve_ffprobe
+from open_vivid_dub.providers.dubbers import DUBBER_REGISTRY
 from open_vivid_dub.providers.separators import SEPARATOR_REGISTRY
 from open_vivid_dub.providers.transcribers import TRANSCRIBER_REGISTRY
 from open_vivid_dub.providers.translators import TRANSLATOR_REGISTRY
@@ -427,6 +430,87 @@ def translate_cmd(
             raise typer.Exit(code=1)
 
 
+@app.command("dub")
+def dub_cmd(
+    translated_json: Annotated[
+        Path,
+        typer.Argument(help="Path to translation_<lang>.json from Atom 04."),
+    ],
+    speaker_refs: Annotated[
+        Path,
+        typer.Option(
+            "--speaker-refs",
+            "-r",
+            help="Path to transcript.json (with speaker_refs), speaker_refs/ dir, or a WAV file.",
+        ),
+    ],
+    output_dir: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Output directory for segments/*.wav and dub_manifest.json.",
+        ),
+    ] = Path("work/05_dub"),
+    provider: Annotated[
+        str | None,
+        typer.Option(
+            "--provider",
+            "-p",
+            help=f"Dubber provider ({', '.join(DUBBER_REGISTRY.list_names())}).",
+        ),
+    ] = None,
+    model_id: Annotated[
+        str | None,
+        typer.Option("--model", "-m", help="Optional HuggingFace TTS model repo override."),
+    ] = None,
+    eval_wer_sim: Annotated[
+        bool,
+        typer.Option(
+            "--eval-wer-sim/--no-eval-wer-sim",
+            help="Compute local round-trip ASR WER and WeSpeaker cosine similarity.",
+        ),
+    ] = True,
+    verify: Annotated[
+        bool,
+        typer.Option("--verify/--no-verify", help="Run Atom 05 dub verification."),
+    ] = True,
+) -> None:
+    """Atom 05: Synthesize voice-cloned speech per translated segment using MLX TTS."""
+    refs = load_speaker_refs(speaker_refs)
+    manifest = run_dub(
+        translated_json,
+        refs,
+        output_dir,
+        provider=provider,
+        model_id=model_id,
+    )
+    console.print(
+        f"[green]Dubbed[/green] {len(manifest.segments)} segments ({manifest.target_lang}) "
+        f"-> {output_dir} ({manifest.provider}, {manifest.elapsed_sec}s)"
+    )
+
+    if verify:
+        eval_res = verify_dub(
+            manifest,
+            speaker_refs=refs,
+            compute_wer=eval_wer_sim,
+            compute_sim=eval_wer_sim,
+            manifest_path=output_dir / "dub_manifest.json",
+        )
+        table = Table(title=f"Atom 05 Verification ({eval_res.status.value})")
+        table.add_column("Metric")
+        table.add_column("Value")
+        table.add_column("Threshold")
+        table.add_column("Status")
+        for m in eval_res.metrics:
+            val = f"{m.value}{(' ' + m.unit) if m.unit else ''}"
+            table.add_row(m.name, val, m.threshold or "—", _status_style(m.status))
+        console.print(table)
+        if eval_res.status == CheckStatus.FAIL:
+            raise typer.Exit(code=1)
+
+
 @bench_app.command("list")
 def bench_list_cmd(
     benchmarks_dir: Annotated[
@@ -717,6 +801,17 @@ def bench_run_cmd(
         str | None,
         typer.Option("--translate-model", help="Override Atom 04 LLM model ID."),
     ] = None,
+    dub_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--dub-provider",
+            help=f"Override Atom 05 dubber ({', '.join(DUBBER_REGISTRY.list_names())}).",
+        ),
+    ] = None,
+    dub_model: Annotated[
+        str | None,
+        typer.Option("--dub-model", help="Override Atom 05 HuggingFace TTS model ID."),
+    ] = None,
     diarize: Annotated[
         bool,
         typer.Option("--diarize/--no-diarize", help="Enable Pyannote diarization in Atom 03."),
@@ -728,6 +823,13 @@ def bench_run_cmd(
             help="Run live cross-family GEMBA-MQM judge during Atom 04 benchmark.",
         ),
     ] = False,
+    dub_eval: Annotated[
+        bool,
+        typer.Option(
+            "--dub-eval/--no-dub-eval",
+            help="Compute local round-trip ASR WER & WeSpeaker SIM during Atom 05 benchmark.",
+        ),
+    ] = True,
 ) -> None:
     """Run automated verification over ready benchmark cases and write report.md."""
     summary, json_path, md_path = run_benchmark(
@@ -739,8 +841,11 @@ def bench_run_cmd(
         asr_provider=asr_provider,
         translate_provider=translate_provider,
         translate_model=translate_model,
+        dub_provider=dub_provider,
+        dub_model=dub_model,
         diarize=diarize,
         enable_llm_judge=llm_judge,
+        dub_eval_wer_sim=dub_eval,
     )
     console.print(
         f"Benchmark run [cyan]{summary.run_id}[/cyan] finished: "

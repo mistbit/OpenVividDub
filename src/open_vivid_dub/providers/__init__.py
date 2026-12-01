@@ -9,6 +9,13 @@ from open_vivid_dub.providers.base import (
     BaseTranslator,
     ProviderRegistry,
 )
+from open_vivid_dub.providers.dubbers import (
+    DEFAULT_CHATTERBOX_MODEL,
+    DEFAULT_QWEN3_TTS_MODEL,
+    DUBBER_REGISTRY,
+    ChatterboxMLXDubber,
+    Qwen3MLXDubber,
+)
 from open_vivid_dub.providers.separators import (
     DEFAULT_MODEL_FILES,
     SEPARATOR_REGISTRY,
@@ -28,8 +35,11 @@ from open_vivid_dub.providers.translators import (
 )
 
 __all__ = [
+    "DEFAULT_CHATTERBOX_MODEL",
     "DEFAULT_MODEL_FILES",
+    "DEFAULT_QWEN3_TTS_MODEL",
     "DEFAULT_WHISPER_REPOS",
+    "DUBBER_REGISTRY",
     "SEPARATOR_REGISTRY",
     "TRANSCRIBER_REGISTRY",
     "TRANSLATOR_REGISTRY",
@@ -39,11 +49,13 @@ __all__ = [
     "BaseSubEraser",
     "BaseTranscriber",
     "BaseTranslator",
+    "ChatterboxMLXDubber",
     "MLXAudioSeparatorProvider",
     "MLXWhisperTranscriber",
     "OpenAICompatTranslator",
     "ProviderRegistry",
     "PyannoteDiarizer",
     "Qwen3ASRTranscriber",
+    "Qwen3MLXDubber",
     "SpeakerTurn",
 ]
