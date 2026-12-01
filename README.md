@@ -1,121 +1,123 @@
 # OpenVividDub
 
-**模块化、基准评测驱动的开源 AI 视频出海本地化引擎**——覆盖人声/BGM 分离、中文语音转写与多人声纹聚类、上下文与时长感知口语翻译、零样本跨语种音色克隆配音、保共振峰变速混音、智能硬字幕检测与擦除，以及分辨率自适应字幕压制。
+**A modular, benchmark-driven open-source AI video localization engine** — covering vocal/BGM separation, Chinese speech transcription & multi-speaker diarization, context- and duration-aware spoken translation, zero-shot cross-lingual voice-cloning dubbing, formant-preserving audio mastering, smart hard-subtitle detection & erasure, and resolution-adaptive subtitle rendering.
 
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%20|%203.12-3776AB.svg)](pyproject.toml)
-[![Platform](https://img.shields.io/badge/Apple%20Silicon-MLX%20Optimized-000000.svg)](#环境要求与构建安装)
+[![Platform](https://img.shields.io/badge/Apple%20Silicon-MLX%20Optimized-000000.svg)](#requirements--installation)
 
-OpenVividDub 面向 **中文 → 英文（`zh → en`）** 知识科普（`16:9`）与竖屏短剧（`9:16`）出海场景设计，核心理念是 **“先建自动化评测基准，再逐个原子验证，最后按方案自由组装”**：
+> 🌐 **English** | [简体中文](README_ZH.md)
 
-- **8 大可独立运行的原子能力**：每个环节通过严格的 Pydantic Schema 契约解耦，既可单步 CLI / Python SDK 调用，也可一键串联成片。
-- **3 套开箱即用的端到端方案**：`full`（配音 + 字幕全本地化）、`dub`（仅音色克隆配音）、`sub`（仅硬字幕擦除 + 新字幕压制）。
-- **Apple Silicon 本地优先 + 插件热插拔**：8 个步骤中 7 个默认纯本地 MLX / FFmpeg 运行（零按量付费），仅翻译步骤调用低成本 OpenAI 兼容 LLM API（实测 54 秒视频总 API 费用约 **¥0.003**）；同时预留 `ProviderRegistry`，支持无缝接入商业 TTS（MiniMax / Fish Audio）或云端神经擦除。
-- **全自动 8 维基准评测体系**：内置 `L0` 离线冒烟、`L1` 14 套多场景真值用例与 `L2` 35+ 小时开源中文数据池，一键跑出 SI-SDR、CER、DER、GEMBA-MQM、跨语种 SIM、LUFS、非字幕区 PSNR、VMAF 及 `--baseline` 回归 Diff 报告。
+OpenVividDub is purpose-built for **Chinese → English (`zh → en`)** localization of `16:9` knowledge explainers and `9:16` vertical short dramas. It follows a strict engineering philosophy: **"build automated evaluation benchmarks first, validate every atomic stage independently, and compose turnkey pipelines freely."**
 
----
-
-## 目录
-
-- [架构总览与 8 大原子能力](#架构总览与-8-大原子能力)
-- [环境要求与构建安装](#环境要求与构建安装)
-- [快速上手（Quickstart）](#快速上手quickstart)
-- [基准测试集体系（Benchmark Suite）](#基准测试集体系benchmark-suite)
-- [完整复现指南（Reproducing Benchmarks）](#完整复现指南reproducing-benchmarks)
-- [实测基准结果（Apple M2 16GB）](#实测基准结果apple-m2-16gb)
-- [已知边界与商业升级建议](#已知边界与商业升级建议)
-- [项目结构](#项目结构)
-- [开源协议与致谢](#开源协议与致谢)
+- **8 Standalone Atomic Capabilities**: Each stage communicates via strict Pydantic schemas and can be invoked individually via CLI / Python SDK or chained into a one-command pipeline.
+- **3 Turnkey End-to-End Solutions**: `full` (voice-cloned dubbing + hard-subtitle erasure + new subtitles), `dub` (voice-cloned dubbing & mastering only), and `sub` (hard-subtitle erasure + new English/bilingual subtitles while preserving original audio).
+- **Apple Silicon Local-First + Hot-Swappable Providers**: 7 of the 8 stages run 100% locally via MLX / FFmpeg with zero per-minute fees; only translation calls a low-cost OpenAI-compatible LLM API (measured at **~¥0.003 per 54s video**). Built-in `ProviderRegistry` enables one-line swaps to commercial TTS (MiniMax / Fish Audio) or cloud neural video inpainting.
+- **Automated 8-Dimensional Benchmark Suite**: Includes `L0` offline smoke & core ground-truth cases, `L1` 14-scenario stress suite, and `L2` 35+ hours of open Chinese audio/video pools — generating SI-SDR, CER, DER, GEMBA-MQM, cross-lingual SIM, LUFS, non-mask PSNR, VMAF, and `--baseline` regression diff reports in one command.
 
 ---
 
-## 架构总览与 8 大原子能力
+## Table of Contents
+
+- [Architecture & 8 Atomic Capabilities](#architecture--8-atomic-capabilities)
+- [Requirements & Installation](#requirements--installation)
+- [Quickstart](#quickstart)
+- [Benchmark Suite](#benchmark-suite)
+- [Reproducing Benchmarks](#reproducing-benchmarks)
+- [Measured Benchmark Results](#measured-benchmark-results)
+- [Known Boundaries & Commercial Upgrades](#known-boundaries--commercial-upgrades)
+- [Project Structure](#project-structure)
+- [License & Acknowledgments](#license--acknowledgments)
+
+---
+
+## Architecture & 8 Atomic Capabilities
 
 ```mermaid
 flowchart LR
-    A["01 Ingest<br/>视频探针 + 48k/16k 抽轨"] --> B["02 Separate<br/>BS-RoFormer MLX 人声/BGM分离"]
+    A["01 Ingest<br/>Probe + 48k/16k WAV Extract"] --> B["02 Separate<br/>BS-RoFormer MLX Vocals/BGM"]
     B --> C["03 Transcribe<br/>Qwen3-ASR + Pyannote/WeSpeaker"]
-    C --> D["04 Translate<br/>全局译制圣经 + 时长预算翻译"]
-    D --> E["05 Dub<br/>Qwen3-TTS MLX 零样本克隆"]
-    E --> F["06 Mix<br/>借位对齐 + Rubberband + -14 LUFS"]
-    B -. "纯 BGM 轨" .-> F
-    A --> G["07A Detect Subs<br/>RapidOCR + 角标/标题过滤"]
-    G --> H["07B Erase<br/>静帧借位 + ROI Telea 擦除"]
-    F --> I["08 Render<br/>自适应 ASS/SRT + VideoToolbox"]
+    C --> D["04 Translate<br/>Global Context + Duration Budget"]
+    D --> E["05 Dub<br/>Qwen3-TTS MLX Zero-Shot Clone"]
+    E --> F["06 Mix<br/>Pause Borrow + Rubberband + -14 LUFS"]
+    B -. "Clean BGM Stem" .-> F
+    A --> G["07A Detect Subs<br/>RapidOCR + Logo/Title Filter"]
+    G --> H["07B Erase<br/>Clean Borrow + ROI Telea Inpaint"]
+    F --> I["08 Render<br/>Adaptive ASS/SRT + VideoToolbox"]
     H --> I
 ```
 
-### 8 原子契约与默认引擎
+### 8 Atomic Contracts & Default Local Engines
 
-| 原子 | CLI 子命令 | 默认本地引擎 | 核心输出物 | 自动化验收指标 |
+| Atom | CLI Command | Default Local Engine | Primary Outputs | Automated Verification Metrics |
 | :--- | :--- | :--- | :--- | :--- |
-| **01 Ingest** | `ovd ingest` | `ffprobe` / `ffmpeg` / `yt-dlp` | `media_info.json`, `audio_48k.wav`, `audio_16k.wav` | 48kHz/16kHz 校验、音画时长漂移 `<= 50 ms` |
-| **02 Separate** | `ovd separate` | `BS-RoFormer` (MLX, `overlap=8`) | `vocals.wav`, `bgm.wav` | `vocals/bgm SI-SDR`、BGM 人声残余泄漏率 |
-| **03 Transcribe** | `ovd transcribe` | `Qwen3-ASR-1.7B-8bit` + `ForcedAligner-0.6B` + Pyannote 3.1 + WeSpeaker | `transcript.json`, `speaker_refs/*.wav` | `CER`、`DER`、说话人混淆率、精确说话人数 |
-| **04 Translate** | `ovd translate` | `OpenAICompatTranslator`（DeepSeek / OpenAI / Moonshot 等） | `translation_<lang>.json`（含全局译制圣经 + 术语表） | `chrF`、语速比 `<= 1.25x`、术语命中率、跨家族 `GEMBA-MQM` |
-| **05 Dub** | `ovd dub` | `Qwen3-TTS-12Hz-1.7B-Base-8bit` (MLX x-vector) | `dub_manifest.json`, `segments/*.wav` | 回环英文 `ASR WER`、WeSpeaker 跨语种 `SIM`、时长比 |
-| **06 Mix** | `ovd mix` | 静音借位排程 + `ffmpeg-full` `librubberband` + EBU R128 | `dubbed_audio_48k.wav`, `aligned_<lang>.json` | 零重叠（`overlap=0`）、`-14.0 LUFS`、真峰值 `<= -1.0 dBFS` |
-| **07A/B Erase** | `ovd detect-subs` / `ovd erase` | `RapidOCR`（±1 帧二分边界 + 角标/标题过滤）+ `OpenCVFastSubEraser` | `subtitle_masks.json`, `clean_video.mp4` | 检出 `F1`/`IoU`、角标误报率 `FP`、非字幕区 `PSNR`、时域闪烁 |
-| **08 Render** | `ovd render` | 自适应 `PlayRes` ASS/SRT 生成 + `h264_videotoolbox`（自动回退 `libx264`） | `final_dubbed.mp4`, `subtitles_<lang>.ass`, `subtitles_<lang>.srt` | 分辨率一致性、音画漂移 `<= 50 ms`、零字幕重叠、零超行 |
+| **01 Ingest** | `ovd ingest` | `ffprobe` / `ffmpeg` / `yt-dlp` | `media_info.json`, `audio_48k.wav`, `audio_16k.wav` | 48kHz/16kHz spec check, A/V drift `<= 50 ms` |
+| **02 Separate** | `ovd separate` | `BS-RoFormer` (MLX, `overlap=8`) | `vocals.wav`, `bgm.wav` | `vocals/bgm SI-SDR`, residual vocal leakage in BGM |
+| **03 Transcribe** | `ovd transcribe` | `Qwen3-ASR-1.7B-8bit` + `ForcedAligner-0.6B` + Pyannote 3.1 + WeSpeaker | `transcript.json`, `speaker_refs/*.wav` | `CER`, `DER`, speaker confusion rate, exact speaker count |
+| **04 Translate** | `ovd translate` | `OpenAICompatTranslator` (DeepSeek / OpenAI / Moonshot, etc.) | `translation_<lang>.json` (global story guide + glossary) | `chrF`, speech-rate ratio `<= 1.25x`, glossary hit rate, cross-family `GEMBA-MQM` |
+| **05 Dub** | `ovd dub` | `Qwen3-TTS-12Hz-1.7B-Base-8bit` (MLX x-vector) | `dub_manifest.json`, `segments/*.wav` | Round-trip English `ASR WER`, WeSpeaker cross-lingual `SIM`, duration ratio |
+| **06 Mix** | `ovd mix` | Pause-borrowing scheduler + `ffmpeg-full` `librubberband` + EBU R128 | `dubbed_audio_48k.wav`, `aligned_<lang>.json` | Zero overlaps (`overlap=0`), `-14.0 LUFS`, true peak `<= -1.0 dBFS` |
+| **07A/B Erase** | `ovd detect-subs` / `ovd erase` | `RapidOCR` (±1-frame binary boundary + logo/title filter) + `OpenCVFastSubEraser` | `subtitle_masks.json`, `clean_video.mp4` | Detection `F1`/`IoU`, logo `FP`, non-mask `PSNR`, temporal flicker |
+| **08 Render** | `ovd render` | Adaptive `PlayRes` ASS/SRT + `h264_videotoolbox` (auto fallback to `libx264`) | `final_dubbed.mp4`, `subtitles_<lang>.ass`, `subtitles_<lang>.srt` | Resolution match, A/V drift `<= 50 ms`, zero subtitle overlaps/overflow |
 
-### 三套端到端方案（`ovd run --solution`）
+### Three Turnkey End-to-End Solutions (`ovd run --solution`)
 
-| 方案模式 | 执行步骤 | 适用场景 |
+| Solution Mode | Pipeline Stages | Best For |
 | :--- | :--- | :--- |
-| **`full`**（默认） | `01 → 02 → 03 → 04 → 05 → 06 → 07A → 07B → 08` | 视频全链路本地化：替换原声配音 + 擦除原硬字幕 + 压制新英文字幕（或双语字幕） |
-| **`dub`** | `01 → 02 → 03 → 04 → 05 → 06 → 08` | 仅做音色克隆配音与混音母带，保留原画面无字幕压制 |
-| **`sub`** | `01 → 02 → 03 → 04 → 07A → 07B → 08` | 保留原中文语音与 BGM，仅擦除中文硬字幕并压制英文/双语字幕 |
+| **`full`** *(default)* | `01 → 02 → 03 → 04 → 05 → 06 → 07A → 07B → 08` | Full video localization: voice-cloned dubbing + hard-subtitle removal + English or bilingual subtitles |
+| **`dub`** | `01 → 02 → 03 → 04 → 05 → 06 → 08` | Voice-cloned dubbing & mastered BGM mix only, keeping original video untouched |
+| **`sub`** | `01 → 02 → 03 → 04 → 07A → 07B → 08` | Keep original Chinese audio/BGM, erase Chinese hardsubs, and burn new English/bilingual subtitles |
 
 ---
 
-## 环境要求与构建安装
+## Requirements & Installation
 
-### 1. 系统与硬件要求
+### 1. System & Hardware Requirements
 
-- **推荐环境**：macOS Apple Silicon（M1 / M2 / M3 / M4），**16 GB+ 统一内存**（8bit MLX 模型可在 16 GB 机器流畅运行全链路）。
-- **Python**：`3.11` 或 `3.12`（暂不支持 3.13+，见 [pyproject.toml](pyproject.toml)）。
-- **包管理器**：[uv](https://docs.astral.sh/uv/)（`>= 0.5`）。
-- **磁盘空间**：基础模型缓存约 `6–8 GB`；若下载完整 `L2` 基准数据池额外需要约 `7 GB`。
+- **Recommended Hardware**: macOS Apple Silicon (M1 / M2 / M3 / M4) with **16 GB+ unified memory** (8-bit MLX models run the entire pipeline smoothly on 16 GB machines).
+- **Python**: `3.11` or `3.12` (3.13+ not yet supported; see [pyproject.toml](pyproject.toml)).
+- **Package Manager**: [uv](https://docs.astral.sh/uv/) (`>= 0.5`).
+- **Disk Space**: ~`6–8 GB` for base local model weights; an additional ~`7 GB` if downloading the full `L2` benchmark pool.
 
-### 2. 安装 `ffmpeg-full`（关键依赖）
+### 2. Install `ffmpeg-full` (Key Dependency)
 
-标准版 Homebrew `ffmpeg` 缺少 `librubberband`（保共振峰无损变速）、`libass`（ASS 矢量字幕渲染）或 `libvmaf`（擦除画质评测）。macOS 请务必安装 **`ffmpeg-full`**：
+Standard Homebrew `ffmpeg` omits `librubberband` (formant-preserving time-stretch), `libass` (ASS vector subtitles), or `libvmaf` (perceptual quality evaluation). On macOS, install **`ffmpeg-full`**:
 
 ```bash
 brew install ffmpeg-full
 ```
 
-> OpenVividDub 的 [media_tools.py](src/open_vivid_dub/media_tools.py) 会自动优先探测 `/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg`（Apple Silicon）或 `/usr/local/opt/ffmpeg-full/bin/ffmpeg`（Intel），无需覆盖系统 `PATH`；也可通过 `OVD_FFMPEG_BIN` / `OVD_FFPROBE_BIN` 显式指定。
+> [media_tools.py](src/open_vivid_dub/media_tools.py) automatically probes `/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg` (Apple Silicon) or `/usr/local/opt/ffmpeg-full/bin/ffmpeg` (Intel) without needing to override `PATH`; you can also specify explicit binaries via `OVD_FFMPEG_BIN` and `OVD_FFPROBE_BIN`.
 
-### 3. 克隆仓库并安装 Python 依赖
+### 3. Clone & Install Python Dependencies
 
 ```bash
 git clone https://github.com/mistbit/OpenVividDub.git
 cd OpenVividDub
 
-# 全量安装（包含全部 8 原子本地 MLX 引擎、评测指标与开发测试工具）
+# Full install (all 8 local MLX engines, evaluation metrics, and dev tools)
 uv sync --all-extras
 ```
 
-> **外置磁盘 / 零系统盘占用提示**：如需将所有 Python 依赖、模型权重（`~7.6 GB`）与便携版 `ffmpeg` 全部隔离在项目目录内（不写入系统盘 `~/.cache` 或 `/tmp`），可设置以下环境变量：
+> **External Drive / Zero System-Disk Cache Tip**: To keep all Python packages, model weights (`~7.6 GB`), and portable `ffmpeg` completely inside the project directory (avoiding `~/.cache` and `/tmp` on your internal SSD), export:
 > ```bash
 > export UV_CACHE_DIR="$PWD/.cache/uv"
 > export HF_HOME="$PWD/.cache/huggingface"
 > export AUDIO_SEPARATOR_MODEL_DIR="$PWD/.cache/audio-separator/models"
 > export TORCH_HOME="$PWD/.cache/torch"
 > export TMPDIR="$PWD/.cache/tmp"
-> # 如使用便携版静态 ffmpeg，还可显式指定二进制路径：
+> # Optional: point explicitly to portable static ffmpeg/ffprobe binaries
 > export OVD_FFMPEG_BIN="$PWD/.tools/bin/ffmpeg"
 > export OVD_FFPROBE_BIN="$PWD/.tools/bin/ffprobe"
 > ```
 
-如果只需要部分原子能力，可按需安装可选依赖组（extras）：
+You can also install only the extras you need:
 
 ```bash
-# 例如：仅安装核心框架 + 翻译 + 字幕擦除 + 测试工具
+# Example: core framework + translation + subtitle erasure + dev tools
 uv sync --extra translate --extra erase --extra dev
 
-# 可用 extras 一览：
+# Available extras:
 #   separate   — mlx-audio-separator, torch
 #   transcribe — mlx-audio, mlx-whisper, pyannote-audio, opencc
 #   translate  — openai SDK
@@ -126,72 +128,72 @@ uv sync --extra translate --extra erase --extra dev
 #   dev        — pytest, ruff
 ```
 
-### 4. 配置环境变量（`.env`）与 HuggingFace 授权
+### 4. Configure `.env` & HuggingFace Authorization
 
 ```bash
 cp .env.example .env
 ```
 
-按需填写 `.env` 中两项核心配置（其余云端 Key 均为可选）：
+Fill in the two core credentials in `.env` (all other cloud API keys are optional):
 
-1. **翻译 LLM（Atom 04 必需）**：任意 OpenAI 兼容接口（推荐直连 DeepSeek / OpenAI / Moonshot 官方 API，避免第三方 PII 脱敏中转破坏中文人名）：
+1. **Translation LLM (Required for Atom 04)**: Any OpenAI-compatible chat endpoint (direct DeepSeek / OpenAI / Moonshot APIs are recommended to avoid third-party PII-masking proxies corrupting Chinese person names):
    ```dotenv
    OVD_LLM_BASE_URL=https://api.deepseek.com/v1
    OVD_LLM_MODEL=deepseek-chat
    OVD_LLM_API_KEY=your_api_key_here
-   # 可选：跨家族 GEMBA-MQM 评测裁判模型（避免同家族自评偏差）
+   # Optional: cross-family GEMBA-MQM judge model to avoid self-evaluation bias
    OVD_JUDGE_LLM_MODEL=
    ```
-2. **本地多说话人聚类（Atom 03 `diarize=True` 及 Atom 05 声纹评测需要，完全免费）**：
-   - 登录 HuggingFace，前往 [pyannote/speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1) 与 [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0) 点击免费同意模型使用条款；
-   - 在 HuggingFace Settings 生成 Read Token，填入 `.env` 的 `HF_TOKEN=...`；
-   - 国内网络环境可同时导出 `export HF_ENDPOINT=https://hf-mirror.com` 加速模型与基准数据拉取。
+2. **Local Multi-Speaker Diarization (Required for Atom 03 `diarize=True` & Atom 05 SIM eval — 100% Free)**:
+   - Sign in to HuggingFace and accept the free access terms on [pyannote/speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1) and [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0).
+   - Generate a Read Token in HuggingFace Settings and set `HF_TOKEN=...` in `.env`.
+   - Users in mainland China can also export `export HF_ENDPOINT=https://hf-mirror.com` for faster downloads.
 
-### 5. 运行环境自检
+### 5. Run Environment Diagnostics
 
 ```bash
 uv run ovd doctor
 ```
 
-确认 `ffmpeg` 已解析至 `ffmpeg-full`，且 `rubberband`、`ass`、`libvmaf`、`h264_videotoolbox` 以及所需 Python 依赖和 Key 均显示就绪即可开始运行。
+Verify that `ffmpeg` resolves with `ass` / `drawtext` (and `rubberband` / `libvmaf` / `h264_videotoolbox`), and that required Python packages and keys show `PASS`.
 
 ---
 
-## 快速上手（Quickstart）
+## Quickstart
 
-### 方式 A：一键端到端本地化（`ovd run`）
+### Option A: One-Command End-to-End Localization (`ovd run`)
 
 ```bash
-# 1. 16:9 知识科普视频全本地化（配音 + 擦除原硬字幕 + 压制英文字幕）
+# 1. Full 16:9 knowledge video localization (dub + hardsub erase + English subs)
 uv run ovd run path/to/knowledge_video.mp4 \
   --solution full \
   --category knowledge \
   --output work/demo_knowledge
 
-# 2. 9:16 竖屏短剧全本地化（开启半透明底框遮挡擦除区，观感更佳）
+# 2. Full 9:16 vertical short-drama localization (translucent box backdrop over erased zone)
 uv run ovd run path/to/drama_ep01.mp4 \
   --solution full \
   --category drama \
   --box-backdrop \
   --output work/demo_drama
 
-# 3. 仅做字幕本地化（保留原中文语音，输出中英双语字幕）
+# 3. Subtitle-only localization (keep original Chinese speech, burn EN+ZH bilingual subs)
 uv run ovd run path/to/video.mp4 \
   --solution sub \
   --bilingual \
   --output work/demo_bilingual
 
-# 4. 仅做零样本配音（不改画面、不烧录字幕）
+# 4. Zero-shot voice-cloning dubbing only (no video modification or burned subs)
 uv run ovd run path/to/video.mp4 \
   --solution dub \
   --output work/demo_dub_only
 ```
 
-> `source` 参数同时支持本地视频文件与 `yt-dlp` 支持的公开视频 URL。产物按阶段保存在 `output/01_ingest` … `output/08_render`，最终成片位于 `output/08_render/final_dubbed.mp4`，完整执行摘要写入 `output/pipeline_result.json`。
+> `source` accepts both local video paths and public video URLs supported by `yt-dlp`. Intermediate stage outputs are saved in `output/01_ingest` … `output/08_render`, the final rendered video is written to `output/08_render/final_dubbed.mp4`, and execution metadata is persisted to `output/pipeline_result.json`.
 
-### 方式 B：单原子独立调用
+### Option B: Run Individual Atoms Step-by-Step
 
-每个原子均可独立执行、检查中间 JSON/WAV 产物，便于人工校对翻译或替换某一步引擎后断点续跑：
+Every atom can run independently so you can inspect or hand-edit intermediate JSON/WAV files and resume from any stage:
 
 ```bash
 uv run ovd ingest      input.mp4                                       -o work/demo/01_ingest
@@ -211,7 +213,7 @@ uv run ovd render      work/demo/07_erase/clean_video.mp4              -o work/d
                        --subtitles work/demo/06_mix/aligned_en.json
 ```
 
-### 方式 C：Python SDK 调用
+### Option C: Python SDK
 
 ```python
 from pathlib import Path
@@ -231,41 +233,41 @@ print(result.final_video_path, result.total_elapsed_sec, result.estimated_cost_c
 
 ---
 
-## 基准测试集体系（Benchmark Suite）
+## Benchmark Suite
 
-为保证仓库轻量且遵守开源素材协议，**Git 仅跟踪每个用例的声明与阈值配置（`benchmarks/cases/*/case.yaml`），不提交大型音视频二进制文件**。所有基准音视频与真值（`vocals.wav`、`bgm.wav`、`transcript.json`、`translation.json`、`diarization.rttm`、`subtitle_masks.json`、`clean_video.mp4`）均可通过内置 CLI 从公开开源数据集**确定性拉取与合成**。
+To keep the repository lightweight and license-compliant, **Git tracks only declarative case specs and pass thresholds (`benchmarks/cases/*/case.yaml`)**, never large media binaries. All audio/video inputs and ground truths (`vocals.wav`, `bgm.wav`, `transcript.json`, `translation.json`, `diarization.rttm`, `subtitle_masks.json`, `clean_video.mp4`) are deterministically fetched and synthesized from open datasets via CLI.
 
-### 分层设计（L0 / L1 / L2）
+### Tiered Design (L0 / L1 / L2)
 
-| 层级 | 构建命令 | 规模与体积 | 覆盖范围与用途 |
+| Tier | Build Command | Scale & Size | Coverage & Purpose |
 | :--- | :--- | :--- | :--- |
-| **L0 离线冒烟** | `ovd bench init-smoke` | 1 用例（`tc00_smoke`，3s，~200 KB） | 零网络、零外部下载，用于 CI 与快速功能自检 |
-| **L0 核心真值集** | `ovd bench fetch --tier L0` | 4 套端到端用例（~35–50 MB） | 从 Google FLEURS + Seed-TTS-Eval + Blender *Tears of Steel* (CC-BY 3.0) 构建 `tc01`、`tc02`、`tc03`、`tc05` |
-| **L1 多场景开发集** | `ovd bench fetch --tier L1` | 12 套端到端用例 + 2 数据池（~1.5 GB） | 在 L0 基础上新增 8 套压力测试（快语速 1.22x、4 人叠声、`-6 dB` 强电音 BGM、`+8 dB` 混响粉噪、人脸+角标保护、短剧顶部标题+底部黄字区分、5 分钟长视频稳定性） |
-| **L2 权威中文全量池** | `ovd bench fetch-l2` | 6 大开源数据源，**27,881 条 / 35.17 小时**（~6.6 GB） | 拉取 `CH-SIMS`（构建 `tc04` 高情绪电影对白）、`AliMeeting Eval_Ali`（构建 `l2_s04` 真实远场多人会议）、`M3ED`（7 情绪电视剧对白）、完整 `FLEURS`、完整 `Seed-TTS-Eval` 及 `TencentARC/VTLayout` |
+| **L0 Offline Smoke** | `ovd bench init-smoke` | 1 case (`tc00_smoke`, 3s, ~200 KB) | Zero network, zero external downloads — CI & rapid sanity checks |
+| **L0 Core Ground-Truth** | `ovd bench fetch --tier L0` | 4 end-to-end cases (~35–50 MB) | Synthesizes `tc01`, `tc02`, `tc03`, `tc05` from Google FLEURS + Seed-TTS-Eval + Blender *Tears of Steel* (CC-BY 3.0) |
+| **L1 Multi-Scenario Dev** | `ovd bench fetch --tier L1` | 12 E2E cases + 2 pools (~1.5 GB) | Adds 8 stress scenarios (1.22x fast speech, 4-speaker overlap, `-6 dB` heavy electronic BGM, `+8 dB` noisy reverb, face+logo protection, top title + bottom yellow subs, 5-min longform) |
+| **L2 Authoritative ZH Pool** | `ovd bench fetch-l2` | 6 open sources, **27,881 items / 35.17 hrs** (~6.6 GB) | Fetches `CH-SIMS` (`tc04` high-emotion drama), `AliMeeting Eval_Ali` (`l2_s04` real far-field 4-speaker meeting), `M3ED`, full `FLEURS`, full `Seed-TTS-Eval`, and `TencentARC/VTLayout` |
 
-### 内置端到端视频用例一览（14 套就绪 + 2 扩展槽位）
+### Built-In End-to-End Video Cases (14 Ready + 2 Extension Slots)
 
-| Case ID | 类别 / 画幅 | 时长 / 句数 / 人数 | 重点考察维度 |
+| Case ID | Genre / Aspect | Duration / Segs / Speakers | Key Evaluation Focus |
 | :--- | :---: | :---: | :--- |
-| `tc01_knowledge_clean` | knowledge / `16:9` | 39.2s / 4 句 / 1 人 | 纯净标准普通话转写、翻译、跨语种音色克隆基准 |
-| `tc02_knowledge_bgm_codeswitch` | knowledge / `16:9` | 53.7s / 4 句 / 1 人 | **全 8 原子真值闭环**：真实 BGM + 硬字幕 + 右上角标保护 + 全套 GT |
-| `tc03_drama_dialogue_overlap` | drama / `9:16` | 51.7s / 9 句 / 3 人 | 3 人短剧对话、叠声抢话、BGM 分离与多说话人 RTTM |
-| `tc04_drama_high_emotion` | drama / `9:16` | 25.3s / 8 句 / 2 人 | CH-SIMS 真实国产影视高情绪急促台词（由 `fetch-l2 -s ch_sims` 构建） |
-| `tc05_drama_dynamic_hardsub` | drama / `9:16` | 43.8s / 3 句 / 1 人 | 竖屏高动态电影画面 + 粗体黄字短剧硬字幕擦除与压制 |
-| `l1_s01_knowledge_25seg` | knowledge / `16:9` | 310.4s / 25 句 / 1 人 | 中长篇知识视频 25 句稳定转写与翻译一致性 |
-| `l1_s03_fast_paced_explainer` | knowledge / `16:9` | 127.2s / 15 句 / 1 人 | `1.22x` 快语速口播，重点压测翻译时长压缩与混音变速 |
-| `l1_s04_drama_4spk_overlap` | drama / `9:16` | 41.3s / 8 句 / 4 人 | 4 角色短剧高频 `-0.45s` 重叠抢话与精准 4 人声纹聚类 |
-| `l1_s06_heavy_electronic_bgm` | drama / `9:16` | 129.1s / 12 句 / 1 人 | `-6 dB` 强节奏电子配乐，压测人声/BGM 分离极限 |
-| `l1_s07_noisy_reverb_speech` | mixed / `9:16` | 174.9s / 15 句 / 1 人 | 室内三抽头混响 + `+8 dB` 户外粉噪，暴露无去混响物理边界 |
-| `l1_s08_hardsub_face_logo` | knowledge / `16:9` | 106.7s / 10 句 / 1 人 | 人物近景硬字幕 + 固定频道角标（验证角标零误擦） |
-| `l1_s09_drama_title_and_subs` | drama / `9:16` | 115.3s / 10 句 / 1 人 | 暗场景同时存在顶部剧集标题 + 角标 + 底部字幕（验证三类精准区分） |
-| `l1_s10_longform_5min` | knowledge / `16:9` | 331.0s / 30 句 / 1 人 | 5.5 分钟连续长视频全链路内存与音画漂移压测 |
-| `l2_s04_alimeeting_real` | drama / `audio` | 97.5s / 10 句 / 4 人 | AliMeeting 真实 8 米远场会议室 4 人对话（由 `fetch-l2 -s alimeeting_eval` 构建） |
-| `tc06_real_short_bovtext` *(可选)* | mixed / `9:16` | 按需导入 | 通过 `ovd bench import bovtext <dir>` 导入 OpenDataLab BOVText |
-| `tc07_real_production_gold` *(私有槽位)* | mixed / `9:16` | 用户自备 | 放入自有业务真实片源（已被 `.gitignore` 忽略），用于上线前最终验收 |
+| `tc01_knowledge_clean` | knowledge / `16:9` | 39.2s / 4 segs / 1 spk | Clean Mandarin ASR, translation, and cross-lingual voice cloning baseline |
+| `tc02_knowledge_bgm_codeswitch` | knowledge / `16:9` | 53.7s / 4 segs / 1 spk | **Full 8-atom GT closed loop**: real BGM + hardsubs + top-right corner logo + full GT |
+| `tc03_drama_dialogue_overlap` | drama / `9:16` | 51.7s / 9 segs / 3 spks | 3-speaker drama dialogue, overlapping turns, BGM separation & exact RTTM |
+| `tc04_drama_high_emotion` | drama / `9:16` | 25.3s / 8 segs / 2 spks | Real CH-SIMS high-emotion rapid Chinese film dialogue (`fetch-l2 -s ch_sims`) |
+| `tc05_drama_dynamic_hardsub` | drama / `9:16` | 43.8s / 3 segs / 1 spk | Vertical high-motion live-action film + bold yellow drama hardsub erasure & render |
+| `l1_s01_knowledge_25seg` | knowledge / `16:9` | 310.4s / 25 segs / 1 spk | Longform knowledge consistency across 25 segments |
+| `l1_s03_fast_paced_explainer` | knowledge / `16:9` | 127.2s / 15 segs / 1 spk | `1.22x` fast-paced speech testing translation compression & time-stretching |
+| `l1_s04_drama_4spk_overlap` | drama / `9:16` | 41.3s / 8 segs / 4 spks | 4-speaker short drama with `-0.45s` rapid turn overlaps & 4-way diarization |
+| `l1_s06_heavy_electronic_bgm` | drama / `9:16` | 129.1s / 12 segs / 1 spk | `-6 dB` heavy electronic BGM stress-testing separation limits |
+| `l1_s07_noisy_reverb_speech` | mixed / `9:16` | 174.9s / 15 segs / 1 spk | 3-tap room reverb + `+8 dB` outdoor pink noise (no-dereverb physical boundary) |
+| `l1_s08_hardsub_face_logo` | knowledge / `16:9` | 106.7s / 10 segs / 1 spk | Close-up speaker + persistent channel logo (zero-FP logo preservation) |
+| `l1_s09_drama_title_and_subs` | drama / `9:16` | 115.3s / 10 segs / 1 spk | Dark scene with top episode title + corner logo + bottom subtitles simultaneously |
+| `l1_s10_longform_5min` | knowledge / `16:9` | 331.0s / 30 segs / 1 spk | 5.5-minute continuous memory & A/V drift stability test |
+| `l2_s04_alimeeting_real` | drama / `audio` | 97.5s / 10 segs / 4 spks | Real AliMeeting 8-meter far-field 4-speaker conference (`fetch-l2 -s alimeeting_eval`) |
+| `tc06_real_short_bovtext` *(optional)* | mixed / `9:16` | On-demand import | Import OpenDataLab BOVText via `ovd bench import bovtext <dir>` |
+| `tc07_real_production_gold` *(private)* | mixed / `9:16` | User-supplied | Private slot (gitignored) for proprietary pre-release acceptance footage |
 
-查看本地测试集就绪状态与时长统计：
+Inspect local benchmark readiness and dataset stats:
 
 ```bash
 uv run ovd bench list
@@ -274,9 +276,9 @@ uv run ovd bench stats
 
 ---
 
-## 完整复现指南（Reproducing Benchmarks）
+## Reproducing Benchmarks
 
-### 1. 代码规范检查与单元测试（零网络、约 3 秒）
+### 1. Linting & Offline Unit Tests (Zero Network, ~3s)
 
 ```bash
 uv run ruff check src tests
@@ -284,173 +286,179 @@ uv run pytest
 # Expected: 44 passed
 ```
 
-### 2. 离线冒烟验证（无需下载数据集、无需 API Key）
+### 2. Offline Smoke Check (No Downloads or API Keys Required)
 
 ```bash
 uv run ovd bench init-smoke
 uv run ovd bench run -c tc00_smoke -a ingest
 ```
 
-### 3. 下载基准测试集
+### 3. Download Benchmark Datasets
 
 ```bash
-# 快速体验：拉取 L0 核心 4 用例（~40 MB，含全 8 步真值 tc02）
+# Quick start: L0 core 4 cases (~40 MB, includes full 8-atom GT case tc02)
 uv run ovd bench fetch --tier L0
 
-# 完整开发回归：拉取 L1（12 用例，~1.5 GB）
+# Full dev regression suite: L1 (12 cases, ~1.5 GB)
 uv run ovd bench fetch --tier L1
 
-# 可选：拉取 L2 权威中文全量池（按需指定数据源，或省略 -s 拉取全部 6 项）
+# Optional: L2 authoritative Chinese pools (specify -s or omit to fetch all 6)
 uv run ovd bench fetch-l2 -s ch_sims -s alimeeting_eval
 ```
 
-### 4. 分原子基准复现与模型 A/B 对比
+### 4. Per-Atom Benchmarks & Provider A/B Comparison
 
-每次 `ovd bench run` 都会在 `benchmarks/reports/<timestamp>_<git_sha>/` 下自动输出 `report.md` 与 `summary.json`；传入 `--baseline <旧 summary.json>` 即可生成逐指标回归 Diff 表：
+Every `ovd bench run` saves `report.md` and `summary.json` under `benchmarks/reports/<timestamp>_<git_sha>/`. Pass `--baseline <prev summary.json>` to generate a metric-by-metric regression diff table:
 
 ```bash
-# Atom 02 人声/BGM 分离（可切换 --separator-provider bs_roformer | mel_band_roformer | htdemucs）
+# Atom 02 Vocal/BGM separation (--separator-provider bs_roformer | mel_band_roformer | htdemucs)
 uv run ovd bench run -c tc02_knowledge_bgm_codeswitch -c tc03_drama_dialogue_overlap -c l1_s06_heavy_electronic_bgm -a separate
 
-# Atom 03 转写 + 多说话人聚类（可切换 --asr-provider qwen3_asr | mlx_whisper）
+# Atom 03 ASR + Multi-speaker diarization (--asr-provider qwen3_asr | mlx_whisper)
 uv run ovd bench run -c tc01_knowledge_clean -c tc03_drama_dialogue_overlap -c l1_s04_drama_4spk_overlap -a transcribe
 
-# Atom 04 翻译 + 跨家族 GEMBA-MQM 自动裁判（需配置 OVD_LLM_API_KEY 与 OVD_JUDGE_LLM_MODEL）
+# Atom 04 Translation + cross-family GEMBA-MQM judge (requires OVD_LLM_API_KEY & OVD_JUDGE_LLM_MODEL)
 uv run ovd bench run -c tc01_knowledge_clean -c tc02_knowledge_bgm_codeswitch -c tc03_drama_dialogue_overlap -c tc04_drama_high_emotion -a translate --llm-judge
 
-# Atom 05 零样本克隆配音 + 本地回环 WER / WeSpeaker 跨语种 SIM 评测
+# Atom 05 Zero-shot voice cloning + round-trip WER & WeSpeaker cross-lingual SIM
 uv run ovd bench run -c tc01_knowledge_clean -c tc02_knowledge_bgm_codeswitch -c tc03_drama_dialogue_overlap -a dub
 
-# Atom 06 对齐变速 + 压低混音 + EBU R128 母带
+# Atom 06 Alignment, time-stretch, BGM ducking & EBU R128 mastering
 uv run ovd bench run -c tc01_knowledge_clean -c tc02_knowledge_bgm_codeswitch -a mix
 
-# Atom 07A/B 硬字幕检测与无痕擦除（覆盖知识角标、短剧顶部标题、9:16 动景）
+# Atom 07A/B Hard-subtitle detection & erasure (corner logo, top title, 9:16 dynamic motion)
 uv run ovd bench run -c tc02_knowledge_bgm_codeswitch -c tc05_drama_dynamic_hardsub -c l1_s08_hardsub_face_logo -c l1_s09_drama_title_and_subs -a detect_subs -a erase
 ```
 
-### 5. 复现完整 8 原子端到端成片（`01 → 08`）
+### 5. Full 8-Atom End-to-End Reproduction (`01 → 08`)
 
 ```bash
-# 复现 16:9 知识科普全 8 步端到端基准（自动串联 01..08 并逐项打分）
+# Full 8-atom E2E benchmark on 16:9 knowledge case tc02
 uv run ovd bench run -c tc02_knowledge_bgm_codeswitch \
   -a ingest -a separate -a transcribe -a translate -a dub -a mix -a detect_subs -a erase -a render
 
-# 复现 9:16 竖屏短剧字幕本地化链路（翻译 + 检测 + 擦除 + 压制）
+# 9:16 vertical short-drama subtitle localization pipeline (translate + detect + erase + render)
 uv run ovd bench run -c tc05_drama_dynamic_hardsub \
   -a ingest -a translate -a detect_subs -a erase -a render
 
-# 带回归 Diff 对比（对比任意两次实验）
+# Compare against a previous run with regression diff
 uv run ovd bench run -c tc02_knowledge_bgm_codeswitch -a separate \
   --baseline benchmarks/reports/<prev_run>/summary.json
 ```
 
 ---
 
-## 实测基准结果（Apple M2 16GB）
+## Measured Benchmark Results
 
-以下全部为 OpenVividDub 在 **Apple M2（16 GB 统一内存）+ macOS + 默认配置** 下的真实基准运行结果（非估算值）：
+### 1. Per-Atom & Multi-Scenario Baseline (Apple M2 16GB)
 
-| 原子 / 阶段 | 测试用例 | 关键实测指标 | 结论 |
+All figures below are real measurements on **Apple M2 (16 GB unified memory) + macOS + default local configuration** (non-estimated):
+
+| Atom / Stage | Test Cases | Key Measured Metrics | Status |
 | :--- | :--- | :--- | :---: |
-| **01 Ingest** | 全量 15 用例 | 15/15 音画时长漂移 `<= 33 ms`，48k/16k 抽轨全部精确对齐 | `PASS` |
-| **02 Separate** (`BS-RoFormer` MLX) | `tc02` / `tc03` / `l1_s06`（`-6 dB` 强电音） | 人声 `SI-SDR 23.18–25.83 dB`，BGM 人声残余清除率 `> 99.998%`，推理速度约 `1.5x RT` | `PASS` |
-| **03 Transcribe** (`Qwen3-ASR-1.7B` + Pyannote/WeSpeaker) | `tc03`（3 人）/ `l1_s04`（4 人叠声） | 中文 `CER 1.55%–1.92%`，`DER 4.87%–5.17%`，说话人混淆 `0.00%–0.07%`，说话人数 `100%` 精确 | `PASS` |
-| **04 Translate** (`DeepSeek` + 跨家族 `Kimi-K3` 裁判) | 6 套知识 + 短剧用例 | 6/6 跨家族 `GEMBA-MQM 84.0–94.0`，`0%` 超速句（`<= 1.233x`），术语命中 `100%`，`chrF 56.9–65.3`，6 用例总费 `¥0.0227` | `PASS` |
-| **05 Dub** (`Qwen3-TTS-1.7B-8bit` x-vector) | `tc01` / `tc02` / `tc03`（3 人）/ `tc04` | 英文回环 `WER 0.0%–2.5%`，跨语种声纹 `SIM 0.671–0.728`，零底噪串扰 | `PASS` |
-| **06 Mix** (`librubberband` + EBU R128) | `tc01` / `tc02` 6 原子串联 | 响度 `-14.00 ~ -14.05 LUFS`，真峰值 `<= -1.15 dBFS`，`0` 重叠，借位压缩后仅 `1.00–1.10x` 变速 | `PASS` |
-| **07A Detect Subs** (`RapidOCR` + 分类过滤) | `tc02` / `tc05` / `l1_s08` / `l1_s09` | 4/4 `F1 = 1.000`，`IoU 0.716–0.722`，角标与顶部标题误报 `FP = 0.0%`，`OCR CER 0.0%–4.21%` | `PASS` |
-| **07B Erase** (`OpenCVFastSubEraser`) | `tc02` / `tc05` / `l1_s08` / `l1_s09` | 4/4 非字幕区 `PSNR 42.73–45.63 dB`（角标/标题零损），时域闪烁 `0.882–0.995`；动态背景掩码内部 Telea `PSNR 18.8–19.7 dB`（`WARN`，覆盖新字幕时可用） | `PASS / WARN` |
-| **08 Render + 全 8 步 E2E** | `tc02`（`16:9` 53.7s 全链路） | 全 8 步总耗时 **`198.7 s`**，总 API 费用 **`¥0.0030`**，`1280×720` 输出，音画漂移 **`0.0 ms`**，`0` 字幕重叠，`0` 超行 | `PASS` |
-| **9:16 竖屏短剧字幕本地化** | `tc05`（`9:16` 43.8s `04→07→08`） | 总耗时 **`40.3 s`**，总 API 费用 **`¥0.0018`**，`720×1280` 输出，音画漂移 **`11.7 ms`**，`0` 重叠，`0` 超行 | `PASS` |
+| **01 Ingest** | All 15 cases | 15/15 A/V duration drift `<= 33 ms`, exact 48k/16k WAV alignment | `PASS` |
+| **02 Separate** (`BS-RoFormer` MLX) | `tc02` / `tc03` / `l1_s06` (`-6 dB` electronic BGM) | Vocals `SI-SDR 23.18–25.83 dB`, BGM vocal bleed removal `> 99.998%`, ~`1.5x RT` | `PASS` |
+| **03 Transcribe** (`Qwen3-ASR-1.7B` + Pyannote/WeSpeaker) | `tc03` (3 spks) / `l1_s04` (4-spk overlap) | ZH `CER 1.55%–1.92%`, `DER 4.87%–5.17%`, speaker confusion `0.00%–0.07%`, `100%` exact speaker count | `PASS` |
+| **04 Translate** (`DeepSeek` + cross-family `Kimi-K3` judge) | 6 knowledge + drama cases | 6/6 cross-family `GEMBA-MQM 84.0–94.0`, `0%` over-speed lines (`<= 1.233x`), `100%` glossary hit, `chrF 56.9–65.3`, total cost `¥0.0227` | `PASS` |
+| **05 Dub** (`Qwen3-TTS-1.7B-8bit` x-vector) | `tc01` / `tc02` / `tc03` (3 spks) / `tc04` | Round-trip EN `WER 0.0%–2.5%`, cross-lingual `SIM 0.671–0.728`, zero noise bleed | `PASS` |
+| **06 Mix** (`librubberband` + EBU R128) | `tc01` / `tc02` 6-atom chain | Loudness `-14.00 ~ -14.05 LUFS`, peak `<= -1.15 dBFS`, `0` overlaps, only `1.00–1.10x` speed-up after pause borrowing | `PASS` |
+| **07A Detect Subs** (`RapidOCR` + distractor filter) | `tc02` / `tc05` / `l1_s08` / `l1_s09` | 4/4 `F1 = 1.000`, `IoU 0.716–0.722`, logo/title `FP = 0.0%`, `OCR CER 0.0%–4.21%` | `PASS` |
+| **07B Erase** (`OpenCVFastSubEraser`) | `tc02` / `tc05` / `l1_s08` / `l1_s09` | 4/4 non-mask `PSNR 42.73–45.63 dB` (lossless logos/titles), flicker `0.882–0.995`; dynamic mask-interior Telea `PSNR 18.8–19.7 dB` (`WARN`, clean under new subs) | `PASS / WARN` |
+| **08 Render + Full 8-Atom E2E** | `tc02` (`16:9` 53.7s full chain) | Total elapsed **`198.7 s`**, API cost **`¥0.0030`**, `1280×720`, A/V drift **`0.0 ms`**, `0` overlaps, `0` over-lines | `PASS` |
+| **9:16 Vertical Drama Sub Localization** | `tc05` (`9:16` 43.8s `04→07→08`) | Total elapsed **`40.3 s`**, API cost **`¥0.0018`**, `720×1280`, A/V drift **`11.7 ms`**, `0` overlaps, `0` over-lines | `PASS` |
 
-### L0 全 8 原子端到端复现实测与图表分析（Apple M4 16GB）
+### 2. Full 8-Atom L0 End-to-End Reproduction & Visual Analysis (Apple M4 16GB)
 
-以下为在 **Apple M4（16 GB 统一内存）+ macOS + 全外置磁盘目录隔离** 环境下，对 L0 全部 4 套端到端视频用例连续执行完整 8 原子链路（`01_ingest → 02_separate → 03_transcribe(Pyannote 3.1) → 04_translate(DeepSeek-V4.1-Flash + GPT-6.2-Astra 跨家族裁判) → 05_dub(Qwen3-TTS + 回环 WER/WeSpeaker SIM) → 06_mix → 07A_detect_subs → 07B_erase → 08_render`，Run ID `20261201_135554_03f297f`）的热缓存实测结果：
+Measured continuously across all 4 L0 end-to-end video cases on **Apple M4 (16 GB unified memory) + macOS** with full external-drive cache isolation (`01_ingest → 02_separate → 03_transcribe(Pyannote 3.1) → 04_translate(DeepSeek-V4.1-Flash + GPT-6.2-Astra cross-family judge) → 05_dub(Qwen3-TTS + round-trip WER & WeSpeaker SIM) → 06_mix → 07A_detect_subs → 07B_erase → 08_render`, Run ID `20261201_135554_03f297f`, warm cache):
 
-![OpenVividDub Apple M4 16GB L0 全 8 原子实测基准看板](docs/assets/benchmark_m4_l0_dashboard.png)
+![OpenVividDub Apple M4 16GB L0 Full 8-Atom Benchmark Dashboard](docs/assets/benchmark_m4_l0_dashboard_en.png)
 
-#### 1. 4 套 L0 基准视频核心指标汇总
+#### L0 4-Case Core Metrics Summary
 
-| 用例 ID（画幅 / 时长） | 02 人声 SI-SDR | 03 CER / DER | 04 跨家族 MQM | 05 回环 WER / SIM | 06 响度 / 变速 | 07 检测 F1 / 非字幕 PSNR / VMAF | 08 音画漂移 | 总耗时 (RTF) | API 费用 |
+| Case ID (Aspect / Dur) | 02 Vocals SI-SDR | 03 CER / DER | 04 Cross-Family MQM | 05 Round-Trip WER / SIM | 06 Loudness / Speed | 07 Detect F1 / Non-Mask PSNR / VMAF | 08 A/V Drift | Total Time (RTF) | API Cost |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`tc01_knowledge_clean`** (`16:9` · 39.2s · 1人) | `23.47 dB` (`PASS`) | `7.89%`* (`FAIL`) / — | **`88.0`** (`PASS`) | `1.56%` / `0.536` | `-14.08 LUFS` / `1.00x` | 无硬字幕 (`PASS`) | **`0.0 ms`** | `282.0 s` (`7.2×`) | `¥0.0037` |
-| **`tc02_knowledge_bgm_codeswitch`** (`16:9` · 53.7s · 1人) | `23.32 dB` (`PASS`) | **`1.85%`** (`PASS`) / — | **`88.0`** (`PASS`) | `1.51%` / `0.618` | `-14.04 LUFS` / `1.14x` | `F1 1.00` (`FP 0%`) / `45.43 dB` / `84.05` | **`0.0 ms`** | `302.7 s` (`5.6×`) | `¥0.0028` |
-| **`tc03_drama_dialogue_overlap`** (`9:16` · 51.7s · 3人) | **`25.10 dB`** (`PASS`) | **`1.92%`** / **`4.49%`** (`3/3`) | **`86.0`** (`PASS`) | `4.64%` / `0.650` | `-14.01 LUFS` / `1.49x` | 无硬字幕 (`PASS`) | **`0.0 ms`** | `223.4 s` (`4.3×`) | `¥0.0056` |
-| **`tc05_drama_dynamic_hardsub`** (`9:16` · 43.8s · 1人) | `22.41 dB` (`PASS`) | **`0.00%`** (`PASS`) / — | `77.0`** (`WARN`) | `2.38%` / `0.590` | `-14.15 LUFS` / `1.36x` | `F1 1.00` (`FP 0%`) / `45.62 dB` / `87.33` | **`0.0 ms`** | `194.9 s` (`4.5×`) | `¥0.0033` |
+| **`tc01_knowledge_clean`** (`16:9` · 39.2s · 1 spk) | `23.47 dB` (`PASS`) | `7.89%`* (`FAIL`) / — | **`88.0`** (`PASS`) | `1.56%` / `0.536` | `-14.08 LUFS` / `1.00x` | No hardsub (`PASS`) | **`0.0 ms`** | `282.0 s` (`7.2x`) | `¥0.0037` |
+| **`tc02_knowledge_bgm_codeswitch`** (`16:9` · 53.7s · 1 spk) | `23.32 dB` (`PASS`) | **`1.85%`** (`PASS`) / — | **`88.0`** (`PASS`) | `1.51%` / `0.618` | `-14.04 LUFS` / `1.14x` | `F1 1.00` (`FP 0%`) / `45.43 dB` / `84.05` | **`0.0 ms`** | `302.7 s` (`5.6x`) | `¥0.0028` |
+| **`tc03_drama_dialogue_overlap`** (`9:16` · 51.7s · 3 spks) | **`25.10 dB`** (`PASS`) | **`1.92%`** / **`4.49%`** (`3/3`) | **`86.0`** (`PASS`) | `4.64%` / `0.650` | `-14.01 LUFS` / `1.49x` | No hardsub (`PASS`) | **`0.0 ms`** | `223.4 s` (`4.3x`) | `¥0.0056` |
+| **`tc05_drama_dynamic_hardsub`** (`9:16` · 43.8s · 1 spk) | `22.41 dB` (`PASS`) | **`0.00%`** (`PASS`) / — | `77.0`** (`WARN`) | `2.38%` / `0.590` | `-14.15 LUFS` / `1.36x` | `F1 1.00` (`FP 0%`) / `45.62 dB` / `87.33` | **`0.0 ms`** | `194.9 s` (`4.5x`) | `¥0.0033` |
 
-> \* `tc01` 表观 `CER 7.89%` 为中文口语数字（`两千`/`第一千`）与真值阿拉伯数字（`2000`/`1000`）的 ITN 格式差异及生僻译名同音字所致（见 `ASR-01 / ASR-02`）；\*\* `tc05` 虽然中文转写达 `0.00%` 零错字，但 VAD 在句中停顿将“国外”切分至相邻两段边界，触发下游单段翻译歧义。
+> \* `tc01` apparent `7.89%` CER stems from Chinese spoken-numeral ITN (`两千`/`第一千` vs GT Arabic `2000`/`1000`) and rare foreign painter transliteration homophones (`ASR-01 / ASR-02`). \*\* `tc05` achieved `0.00%` character error, but a mid-word pause split ("国外" across two adjacent VAD segments) caused a downstream segment-level mistranslation (`ASR-06`).
 
 ```mermaid
 xychart-beta
-    title "Apple M4 16GB 各阶段平均推理耗时分布（4 套 L0 视频均值，秒）"
+    title "Mean Per-Stage Latency on Apple M4 16GB (4 L0 Videos, Seconds)"
     x-axis ["01 Ingest", "02 Separate", "03 Transcribe", "04 Translate", "05 Dub", "06 Mix", "07A Detect", "07B Erase", "08 Render"]
-    y-axis "平均耗时 (秒)" 0 --> 70
+    y-axis "Mean Latency (sec)" 0 --> 70
     bar [0.37, 54.44, 64.12, 14.64, 56.78, 0.97, 41.00, 15.35, 3.09]
 ```
 
-#### 2. 端到端实测核心结论
+#### Key Engineering Conclusions
 
-1. **全链路稳定成片与极致低成本**：4 套涵盖 `16:9` 知识科普与 `9:16` 多人/动景短剧的测试视频（总片长 `188.3 s`）在 Apple M4 16GB 上均 100% 顺利输出最终成片（`final_dubbed.mp4`）；**4/4 音画漂移严格为 `0.0 ms`**、**零字幕重叠**、**零超行**、**EBU R128 响度精准收敛在 `-14.01 ~ -14.15 LUFS`**；全部 4 套视频端到端云端 API 总费用仅 **`¥0.0154`**（均摊约 **`¥0.0039/条`**）。
-2. **核心本地 MLX 引擎与字幕检测表现优异**：
-   - **人声分离（BS-RoFormer MLX）**：4/4 用例人声 `SI-SDR` 稳定在 `22.41–25.10 dB`（远超 `12–13 dB` 阈值），3 人短剧 BGM 分离同步达到 `12.26 dB` (`PASS`)。
-   - **多说话人聚类（Pyannote 3.1 MPS + WeSpeaker）**：在 3 人叠声短剧 `tc03` 上实测 `DER = 4.49%`、说话人混淆率仅 `0.55%`、说话人数 **`3/3` 100% 精准**；常规语音中文转写 `CER` 为 `0.00%–1.92%`。
-   - **硬字幕检测与角标保护（RapidOCR）**：`tc02` 与 `tc05` 检出率均达 **`F1 = 1.000`**、`OCR CER = 0.0%`、右上角标误报 **`FP = 0.0%`**，非字幕区 `PSNR 45.43–45.62 dB`（角标与背景几乎无损）。
-   - **配音可懂度（Qwen3-TTS MLX）**：4/4 用例英文回环 `ASR WER = 1.51%–4.64%` 全部 `PASS`，零死音、零削波。
-3. **耗时瓶颈定位（优化方向）**：在 Apple M4 16GB 上热缓存全 8 步端到端耗时为 `4.3×–7.2×` 实时（主要集中在 `03 Transcribe` 平均 `64.1 s`、`05 Dub` 平均 `56.8 s`、`02 Separate` 平均 `54.4 s` 及 `16:9` 场景下的 `07A Detect` `67–73 s`）；而 FFmpeg 抽轨、混音与 VideoToolbox 渲染三步合计仅约 `4.4 s/视频`。对纯口播干声跳过分离、对非硬字幕视频使用 `--solution dub` 可显著提速。
-4. **端到端串联暴露的 3 类真实工程边界**：
-   - **上游切分边界耦合（新发现）**：`tc05` 在 `03_transcribe` 中虽实现 `0.00%` 零错字，但停顿切分将双字词“国外”拆到相邻两段（`...在国` / `外参加...`），导致下游 `04_translate` 误译并拉低 `GEMBA-MQM` 至 `77.0`；建议在 Atom `03 → 04` 交界处增加基于标点/词边界的短碎片合并策略。
-   - **端到端参考音克隆与时长波动**：使用实时分离+切分参考音（而非真值参考音）时，本地 `Qwen3-TTS` 跨语种 `SIM` 实测为 `0.536–0.650`，且短剧短句 P95 时长比达 `1.60–2.24x`（经 Atom `06_mix` 借位压缩后控制在 `1.00–1.49x` 且零重叠）；商业短剧建议接入支持 `emotion + speed` 的商业 TTS（见 `DUB-01 / DUB-02`）。
-   - **代理网关 PII 脱敏与 ITN 格式**：`tc03` 经第三方中转网关翻译时出现 `1` 处中文人名残留（`乔宝云`，复现 `TRN-01`），生产环境建议直连官方 LLM API；`tc01` 的 `7.89%` 表观 CER 源于汉字数字与阿拉伯数字格式差异（复现 `ASR-01`）。
+1. **Reliable E2E Output at Ultra-Low Cost**: All 4 videos (`188.3 s` total across `16:9` explainers and `9:16` multi-speaker/motion dramas) rendered cleanly to `final_dubbed.mp4` on Apple M4 16GB with **`0.0 ms` A/V drift (4/4)**, **zero subtitle overlaps/overflows**, **EBU R128 loudness locked to `-14.01 ~ -14.15 LUFS`**, and a combined API cost of just **`¥0.0154`** (`~¥0.0039/video`).
+2. **Strong Local MLX & OCR Accuracy**:
+   - **Separation (`BS-RoFormer` MLX)**: `22.41–25.10 dB` vocal SI-SDR across all 4 cases (well above the `12–13 dB` threshold), plus `12.26 dB` BGM SI-SDR on 3-speaker drama `tc03`.
+   - **Multi-Speaker Diarization (`Pyannote 3.1` MPS + `WeSpeaker`)**: `4.49%` DER, `0.55%` speaker confusion, and **`3/3` (100%) exact speaker count** on overlapping 3-speaker dialogue (`tc03`), with `0.00%–1.92%` CER on standard speech.
+   - **Hard-Subtitle Detection & Logo Preservation (`RapidOCR`)**: **`F1 = 1.000`**, `OCR CER = 0.0%`, **`0.0%` corner-logo false positives**, and `45.43–45.62 dB` non-mask PSNR on both `tc02` and `tc05`.
+   - **Dubbing Intelligibility (`Qwen3-TTS` MLX)**: 4/4 round-trip English `ASR WER` within `1.51%–4.64%` (`PASS`), with zero dead segments or clipping.
+3. **Latency Bottlenecks**: Full 8-atom warm-cache runtime averages `4.3x–7.2x` real-time on M4 16GB, dominated by `03 Transcribe` (`64.1 s` avg), `05 Dub` (`56.8 s`), `02 Separate` (`54.4 s`), and `16:9` `07A Detect` (`67–73 s`), whereas FFmpeg ingest + mix + VideoToolbox render combined take only `~4.4 s/video`. Using `--solution dub` for subtitle-free videos or bypassing separation on dry narration yields major speedups.
+4. **3 Real-World E2E Boundaries Exposed**:
+   - **Upstream Mid-Word Segmentation Coupling (`ASR-06`)**: Even at `0.00%` CER on `tc05`, splitting a 2-character word ("国外") across a pause boundary degraded downstream translation (`MQM 77.0`); adding short-fragment punctuation-aware merging between Atoms `03 → 04` is the top next improvement.
+   - **Live E2E Reference Cloning & Duration Variance (`DUB-01 / DUB-02`)**: Cloning from live separated/diarized references produced `0.536–0.650` cross-lingual SIM and `1.60–2.24x` P95 raw duration ratios on short drama lines (compressed via Atom 06 pause borrowing to `1.00–1.49x` with zero overlaps); commercial high-emotion short dramas benefit from cloud TTS with explicit `emotion` and `speed` controls.
+   - **Proxy PII Redaction & Numeral ITN (`TRN-01 / ASR-01`)**: Third-party relay gateways transparently mask Chinese personal names (`乔宝云` on `tc03`), reinforcing direct official LLM endpoints for production dramas.
 
-#### 3. 真实 5 分钟科普视频全链路双语实战验证（Apple M4 16GB）
+### 3. Real-World 5-Minute 720p Science Documentary Test (Apple M4 16GB)
 
-使用真实 720p 中文科普视频（`1280×720` @ 30fps、`300.1 s`，含片头标题卡、科普 BGM 与底部中文硬字幕）执行一键双语全本地化（`ovd run input_5min.mp4 --solution full --category knowledge --bilingual`）：
+Validated end-to-end on a real `1280×720` @ 30fps, `300.1 s` Chinese science explainer (opening title card, background music, and bottom Chinese hardsubs) using one-command bilingual full localization (`ovd run input_5min.mp4 --solution full --category knowledge --bilingual`):
 
-- **总耗时与成本**：全 8 原子端到端总耗时 **`909.5 s`（`3.03× RT`）**，云端翻译总费用 **`¥0.0193`**（分阶段：`01 Ingest 0.6s`、`02 Separate 208.7s`、`03 Transcribe 78.8s`、`04 Translate 36.0s`、`05 Dub 166.4s`、`06 Mix 3.1s`、`07A Detect 309.9s`、`07B Erase 83.3s`、`08 Render 20.8s`）。
-- **端到端质量验收**：精准识别单主讲人并完成 **43 句**口语翻译（`0` 空译/中文残留、术语 `100%`）与零样本音色克隆配音（`0` 死音、`0.0` 削波）；检出并擦除 **121 条**硬字幕且自动保护 **31 处**片头/场景文字；混音母带达到 **`-14.09 LUFS`**、峰值 **`-1.15 dBFS`**、`0` 重叠、借位压缩后最大变速仅 **`1.055x`**；最终中英双语成片音画漂移 **`0.0 ms`**、`0` 字幕重叠、`0` 超行。
-
----
-
-## 已知边界与商业升级建议
-
-我们坚持**透明披露本地开源引擎的物理与能力边界**（详见完整记录 [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)）：
-
-1. **高情绪短剧配音（`DUB-01 / DUB-02`）**：默认本地 `Qwen3-TTS-1.7B`（x-vector）在知识科普与常规对话中表现出色且免费，但暂不支持逐句情绪指令与精确 `speed` 控速。商业短剧出海（怒斥、哭腔、急促连台词）建议通过 `DUBBER_REGISTRY` 接入 **MiniMax Speech-2.6-HD** 或 **Fish Audio S1**。
-2. **纯无字幕底片级擦除（`ERS-01`）**：默认 `fast_opencv` 免费且接近 `1x` 实时、对角标与非字幕区零损伤，配合新字幕覆盖（`full` / `sub`）效果干净；若需要不叠新字幕的电影级无痕底片，建议通过 `SUB_ERASER_REGISTRY` 接入云端神经修复（如阿里云 IMS 或 Modal ProPainter）。
-3. **翻译网关选择（`TRN-01`）**：部分第三方中转代理会对中文人名做透明 PII 脱敏替换，导致英文译文残留汉字人名；生产短剧建议直连官方 DeepSeek / OpenAI / Moonshot API。
-4. **强混响 / 户外强噪（`SEP-01`）**：纯音乐分离模型 `BS-RoFormer` 不包含去混响模块，恶劣远场录音（如 `l1_s07`、`l2_s04`）后续可通过二阶段去混响模型进一步提纯。
+- **Runtime & Cost**: Full 8-atom pipeline completed in **`909.5 s` (`3.03x RT`)** for **`¥0.0193`** total LLM API cost (`01 Ingest 0.6s`, `02 Separate 208.7s`, `03 Transcribe 78.8s`, `04 Translate 36.0s`, `05 Dub 166.4s`, `06 Mix 3.1s`, `07A Detect 309.9s`, `07B Erase 83.3s`, `08 Render 20.8s`).
+- **Quality Verification**: Cleanly transcribed & translated **43 segments** (`0` empty/residual CJK, `100%` glossary compliance) with zero-shot cloning of the narrator (`0` dead clips, `0.0` clipping); detected & erased **121 hardcoded subtitles** while automatically protecting **31 title/scene regions**; mastered to **`-14.09 LUFS`** (`-1.15 dBFS` peak, `0` overlaps, max speed-up only **`1.055x`** after pause borrowing); rendered bilingual MP4 with **`0.0 ms` A/V drift**, `0` overlaps, and `0` line overflows.
 
 ---
 
-## 项目结构
+## Known Boundaries & Commercial Upgrades
+
+We transparently document the physical and modeling limits of the default free local engines (full tracker in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)):
+
+1. **High-Emotion Short-Drama Dubbing (`DUB-01 / DUB-02`)**: Local `Qwen3-TTS-1.7B` (x-vector) excels on knowledge explainers and normal dialogue at zero cost, but lacks per-line emotion tags and native `speed` control. For commercial short dramas (shouting, crying, rapid-fire banter), plug **MiniMax Speech-2.6-HD** or **Fish Audio S1** into `DUBBER_REGISTRY`.
+2. **Clean Text-Free Master Video (`ERS-01`)**: Local `fast_opencv` runs near `1x` real-time with lossless preservation of logos and non-subtitle areas — ideal when covered by new localized subtitles (`full` / `sub`). For cinema-grade text-free masters without replacement subtitles, swap in cloud neural inpainting (Alibaba Cloud IMS or Modal ProPainter) via `SUB_ERASER_REGISTRY`.
+3. **LLM Translation Gateway (`TRN-01`)**: Some third-party API relays silently mask Chinese person names as PII, leaving raw Chinese characters in English output. Prefer direct DeepSeek / OpenAI / Moonshot endpoints in production.
+4. **Severe Room Reverb & Outdoor Noise (`SEP-01`)**: Music separator `BS-RoFormer` does not perform dereverberation; harsh far-field recordings (`l1_s07`, `l2_s04`) benefit from an optional second-stage dereverb/denoise model.
+
+---
+
+## Project Structure
 
 ```text
 OpenVividDub/
 ├── src/open_vivid_dub/
-│   ├── atoms/          # 8 个独立原子实现（ingest, separate, transcribe, translate, dub, mix, erase, render）
-│   ├── providers/      # 可热插拔引擎注册表与实现（BS-RoFormer, Qwen3-ASR/TTS, OpenAI-Compat, RapidOCR/OpenCV）
-│   ├── schemas/        # 强类型 Pydantic 阶段契约与评测报告 Schema
-│   ├── evals/          # 8 维全自动评测模块（SI-SDR, CER/DER, chrF/MQM, WER/SIM, LUFS, PSNR/VMAF）
-│   ├── bench/          # L0/L1/L2 数据集拉取合成、OpenDataLab 导入、基准运行器与 Markdown/Diff 报告器
-│   ├── pipeline.py     # 三套端到端方案编排器（full / dub / sub）
-│   ├── media_tools.py  # ffmpeg-full / ffprobe 能力探测与解析
-│   └── cli.py          # `ovd` 命令行入口
-├── benchmarks/cases/   # 17 套声明式用例配置与通过阈值（case.yaml，不含大文件）
-├── tests/              # 44 项离线单元测试（覆盖全部 8 原子与评测器）
-├── docs/KNOWN_ISSUES.md# 已知问题、实测数据与商业升级路线图
-├── .env.example        # 环境变量配置模板
-├── pyproject.toml      # 项目元数据、依赖与可选 extras 定义
+│   ├── atoms/          # 8 standalone atomic stages (ingest, separate, transcribe, translate, dub, mix, erase, render)
+│   ├── providers/      # Hot-swappable provider registries (BS-RoFormer, Qwen3-ASR/TTS, OpenAI-Compat, RapidOCR/OpenCV)
+│   ├── schemas/        # Strict Pydantic stage contracts & evaluation schemas
+│   ├── evals/          # 8-dimensional automated evaluators (SI-SDR, CER/DER, chrF/MQM, WER/SIM, LUFS, PSNR/VMAF)
+│   ├── bench/          # L0/L1/L2 dataset fetchers, OpenDataLab importers, runner & Markdown/Diff reporter
+│   ├── pipeline.py     # 3-solution end-to-end orchestrator (full / dub / sub)
+│   ├── media_tools.py  # ffmpeg-full / ffprobe & OVD_FFMPEG_BIN resolution
+│   └── cli.py          # Unified `ovd` CLI entrypoint
+├── benchmarks/cases/   # 17 declarative case configs & thresholds (case.yaml, zero large binaries)
+├── tests/              # 44 offline unit tests covering all 8 atoms and evaluators
+├── docs/
+│   ├── KNOWN_ISSUES.md # Transparent issue log, empirical measurements & upgrade roadmap
+│   └── assets/         # Benchmark dashboard charts (EN & ZH)
+├── README.md           # English documentation (default)
+├── README_ZH.md        # Simplified Chinese documentation (简体中文)
+├── .env.example        # Environment variable template
+├── pyproject.toml      # Metadata, dependencies & optional extras
 └── LICENSE             # Apache License 2.0
 ```
 
 ---
 
-## 开源协议与致谢
+## License & Acknowledgments
 
-本项目基于 [Apache License 2.0](LICENSE) 开源。
+OpenVividDub is released under the [Apache License 2.0](LICENSE).
 
-感谢以下优秀开源项目与公开数据集对 OpenVividDub 的支撑：
+We gratefully acknowledge the open-source projects and public datasets that make this project possible:
 
-- **音频与语音**：[BS-RoFormer](https://github.com/ZFTurbo/Music-Source-Separation-Training) / `mlx-audio-separator`、[Qwen3-ASR & Qwen3-TTS](https://github.com/QwenLM) / `mlx-audio`、[pyannote-audio](https://github.com/pyannote/pyannote-audio)、[WeSpeaker](https://github.com/wenet-e2e/wespeaker)、[FFmpeg & Rubber Band](https://ffmpeg.org/)
-- **视觉与文字**：[RapidOCR](https://github.com/RapidAI/RapidOCR)、[OpenCV](https://opencv.org/)
-- **公开基准数据集**：Google FLEURS、ByteDance Seed-TTS-Eval、AliMeeting、CH-SIMS、M3ED、TencentARC/VTLayout、Blender Foundation *Tears of Steel* (CC-BY 3.0)
+- **Audio & Speech**: [BS-RoFormer](https://github.com/ZFTurbo/Music-Source-Separation-Training) / `mlx-audio-separator`, [Qwen3-ASR & Qwen3-TTS](https://github.com/QwenLM) / `mlx-audio`, [pyannote-audio](https://github.com/pyannote/pyannote-audio), [WeSpeaker](https://github.com/wenet-e2e/wespeaker), [FFmpeg & Rubber Band](https://ffmpeg.org/)
+- **Vision & OCR**: [RapidOCR](https://github.com/RapidAI/RapidOCR), [OpenCV](https://opencv.org/)
+- **Open Benchmark Datasets**: Google FLEURS, ByteDance Seed-TTS-Eval, AliMeeting, CH-SIMS, M3ED, TencentARC/VTLayout, Blender Foundation *Tears of Steel* (CC-BY 3.0)
