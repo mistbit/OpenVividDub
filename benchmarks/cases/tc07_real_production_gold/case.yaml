@@ -1,0 +1,15 @@
+id: tc07_real_production_gold
+title: User-Curated Real Chinese Export Videos (1 Drama + 1 Knowledge)
+category: mixed
+aspect_ratio: "9:16"
+source_lang: zh
+target_langs:
+  - en
+tier: C_real
+source_datasets:
+  - Local user-provided real videos (gitignored)
+has_bgm: true
+has_hardsub: true
+has_watermark_distractor: true
+expected_speakers: 2
+notes: Place local real test clips here (excluded from git) for final no-reference + human 25-point sign-off.

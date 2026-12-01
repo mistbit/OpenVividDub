@@ -1,0 +1,18 @@
+id: tc05_drama_dynamic_hardsub
+title: Dynamic Background Short-Drama Hard-Subtitle Erasure Stress Test
+category: drama
+aspect_ratio: "9:16"
+source_lang: zh
+target_langs:
+  - en
+tier: B_synthetic
+source_datasets:
+  - Blender Tears of Steel (CC-BY 3.0) cropped 9:16 + burned-in drama hardsubs
+has_bgm: true
+has_hardsub: true
+has_watermark_distractor: false
+expected_speakers: 1
+thresholds:
+  erase_residual_ocr_max: 0.01
+  erase_lpips_max: 0.05
+notes: Objective LPIPS, PSNR (non-mask=inf), and optical-flow E_warp benchmark comparing fast vs clean erasure.

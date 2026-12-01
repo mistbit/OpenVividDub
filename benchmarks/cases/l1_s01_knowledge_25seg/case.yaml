@@ -1,0 +1,34 @@
+id: l1_s01_knowledge_25seg
+title: '[L1-S01] Standard Chinese Knowledge Benchmark (25 FLEURS zh->en sentences)'
+category: knowledge
+aspect_ratio: '16:9'
+source_lang: zh
+target_langs:
+- en
+tier: A_public
+source_datasets:
+- google/fleurs cmn_hans_cn+en_us (25 sentences)
+has_bgm: false
+has_hardsub: false
+has_watermark_distractor: false
+expected_speakers: 1
+glossary: {}
+thresholds:
+  ingest_av_drift_max_ms: 50.0
+  separate_sisdr_min_db: 12.0
+  separate_bgm_vad_max_ratio: 0.03
+  asr_cer_max: 0.03
+  diarization_der_max: 0.1
+  translate_max_cps_ratio: 1.25
+  translate_mqm_min: 85.0
+  dub_roundtrip_wer_max: 0.05
+  dub_speaker_sim_min: 0.65
+  dub_utmos_min: 3.8
+  dub_emotion_sim_min: 0.7
+  mix_target_lufs: -14.0
+  mix_lufs_tolerance: 1.0
+  mix_true_peak_max_dbtp: -1.0
+  erase_residual_ocr_max: 0.01
+  erase_false_positive_max: 0.05
+  erase_lpips_max: 0.05
+notes: ''

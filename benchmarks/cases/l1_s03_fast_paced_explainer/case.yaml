@@ -1,0 +1,34 @@
+id: l1_s03_fast_paced_explainer
+title: '[L1-S03] Fast-Paced High-Density Knowledge Speech (1.22x tempo stress test)'
+category: knowledge
+aspect_ratio: '16:9'
+source_lang: zh
+target_langs:
+- en
+tier: B_synthetic
+source_datasets:
+- google/fleurs (15 fast-paced segments)
+has_bgm: true
+has_hardsub: false
+has_watermark_distractor: false
+expected_speakers: 1
+glossary: {}
+thresholds:
+  ingest_av_drift_max_ms: 50.0
+  separate_sisdr_min_db: 12.0
+  separate_bgm_vad_max_ratio: 0.03
+  asr_cer_max: 0.05
+  diarization_der_max: 0.1
+  translate_max_cps_ratio: 1.25
+  translate_mqm_min: 82.0
+  dub_roundtrip_wer_max: 0.05
+  dub_speaker_sim_min: 0.65
+  dub_utmos_min: 3.8
+  dub_emotion_sim_min: 0.7
+  mix_target_lufs: -14.0
+  mix_lufs_tolerance: 1.0
+  mix_true_peak_max_dbtp: -1.0
+  erase_residual_ocr_max: 0.01
+  erase_false_positive_max: 0.05
+  erase_lpips_max: 0.05
+notes: ''

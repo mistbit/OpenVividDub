@@ -1,0 +1,20 @@
+id: tc01_knowledge_clean
+title: Single-Speaker Chinese Knowledge Talk (zh -> en baseline)
+category: knowledge
+aspect_ratio: "16:9"
+source_lang: zh
+target_langs:
+  - en
+tier: A_public
+source_datasets:
+  - google/fleurs (cmn_hans_cn + en_us)
+  - BSTC development_data (upgrade)
+has_bgm: false
+has_hardsub: false
+has_watermark_distractor: false
+expected_speakers: 1
+thresholds:
+  asr_cer_max: 0.03
+  translate_mqm_min: 85.0
+  dub_roundtrip_wer_max: 0.04
+notes: Baseline ceiling test for ASR CER, zh->en spoken translation, and single-speaker cloning.

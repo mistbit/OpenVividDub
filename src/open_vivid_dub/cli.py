@@ -1,0 +1,470 @@
+"""Unified `ovd` CLI for running atomic capabilities, diagnostics, and benchmarks."""
+
+from __future__ import annotations
+
+import importlib.util
+import platform
+import subprocess
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from open_vivid_dub import __version__
+from open_vivid_dub.atoms.ingest import ingest as run_ingest
+from open_vivid_dub.atoms.ingest import verify_ingest
+from open_vivid_dub.bench.importers import import_bovtext, import_bstc, import_ch_sims
+from open_vivid_dub.bench.l2_fetcher import L2_SOURCES, fetch_l2_sources
+from open_vivid_dub.bench.loader import discover_cases
+from open_vivid_dub.bench.runner import IMPLEMENTED_ATOMS, run_benchmark
+from open_vivid_dub.bench.synthesizer import create_synthetic_video
+from open_vivid_dub.bench.tiers import TierName, fetch_tier
+from open_vivid_dub.config import get_settings
+from open_vivid_dub.media_tools import resolve_ffmpeg, resolve_ffprobe
+from open_vivid_dub.schemas import CheckStatus
+
+app = typer.Typer(
+    name="ovd",
+    help="OpenVividDub — modular, benchmark-driven AI video localization CLI.",
+    no_args_is_help=True,
+)
+bench_app = typer.Typer(help="Benchmark cases and automated regression reports.")
+app.add_typer(bench_app, name="bench")
+
+console = Console()
+
+
+def _status_style(status: CheckStatus) -> str:
+    return {
+        CheckStatus.PASS: "[bold green]PASS[/bold green]",
+        CheckStatus.WARN: "[bold yellow]WARN[/bold yellow]",
+        CheckStatus.FAIL: "[bold red]FAIL[/bold red]",
+        CheckStatus.SKIP: "[dim]SKIP[/dim]",
+    }[status]
+
+
+def _check_ffmpeg_filters(ffmpeg_bin: str | None) -> tuple[bool, bool]:
+    if not ffmpeg_bin:
+        return False, False
+    proc = subprocess.run(
+        [ffmpeg_bin, "-hide_banner", "-filters"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    out = proc.stdout
+    has_ass = " subtitles " in out or " ass " in out
+    has_drawtext = " drawtext " in out
+    return has_ass, has_drawtext
+
+
+@app.command("version")
+def version_cmd() -> None:
+    """Print OpenVividDub version."""
+    console.print(f"open-vivid-dub {__version__}")
+
+
+@app.command("doctor")
+def doctor_cmd() -> None:
+    """Inspect local runtime, FFmpeg capabilities, optional packages, and API keys."""
+    settings = get_settings()
+    table = Table(title="OpenVividDub Environment Doctor")
+    table.add_column("Check", style="cyan")
+    table.add_column("Status")
+    table.add_column("Detail")
+
+    py_ver = platform.python_version()
+    py_ok = py_ver.startswith(("3.11.", "3.12."))
+    table.add_row(
+        "Python Runtime",
+        _status_style(CheckStatus.PASS if py_ok else CheckStatus.WARN),
+        f"{py_ver} ({platform.machine()}) — recommended: 3.11 or 3.12",
+    )
+
+    try:
+        ffmpeg_bin: str | None = resolve_ffmpeg()
+        ffprobe_bin: str | None = resolve_ffprobe()
+    except FileNotFoundError:
+        ffmpeg_bin, ffprobe_bin = None, None
+    table.add_row(
+        "FFmpeg / ffprobe",
+        _status_style(CheckStatus.PASS if (ffmpeg_bin and ffprobe_bin) else CheckStatus.FAIL),
+        ffmpeg_bin or "Missing! Install via `brew install ffmpeg-full`",
+    )
+
+    has_ass, has_drawtext = _check_ffmpeg_filters(ffmpeg_bin)
+    table.add_row(
+        "FFmpeg Subtitle Filters (ass/drawtext)",
+        _status_style(CheckStatus.PASS if (has_ass and has_drawtext) else CheckStatus.WARN),
+        (
+            "libass + drawtext available"
+            if (has_ass and has_drawtext)
+            else "Missing libass/drawtext — install `brew install ffmpeg-full` for Atom 08 render"
+        ),
+    )
+
+    optional_pkgs = [
+        ("yt_dlp", "Atom 01 URL download"),
+        ("mlx_audio_separator", "Atom 02 Mel-Band RoFormer (MLX)"),
+        ("mlx_whisper", "Atom 03 Whisper Turbo (MLX)"),
+        ("pyannote.audio", "Atom 03 Speaker Diarization"),
+        ("openai", "Atom 04 Cloud LLM Translation"),
+        ("mlx_audio", "Atom 05 Local Qwen3-TTS (MLX)"),
+        ("rapidocr_onnxruntime", "Atom 07 Local Hard-Sub OCR"),
+        ("cv2", "Atom 07 Local Fast Erase"),
+    ]
+    for mod, purpose in optional_pkgs:
+        try:
+            installed = importlib.util.find_spec(mod) is not None
+        except (ModuleNotFoundError, ValueError):
+            installed = False
+        table.add_row(
+            f"Pkg: {mod}",
+            _status_style(CheckStatus.PASS if installed else CheckStatus.SKIP),
+            f"{'Installed' if installed else 'Not installed yet'} ({purpose})",
+        )
+
+    key_checks = [
+        ("HF_TOKEN", settings.hf_token, "Free token for local pyannote diarization"),
+        ("OVD_LLM_API_KEY", settings.llm_api_key, f"Translation LLM ({settings.llm_model})"),
+        ("GEMINI_API_KEY", settings.gemini_api_key, "Optional multimodal Audio/VLM judge"),
+        ("MINIMAX_API_KEY", settings.minimax_api_key, "Optional cloud voice cloning (40 langs)"),
+        ("FISH_AUDIO_API_KEY", settings.fish_audio_api_key, "Optional low-cost voice cloning"),
+        ("ELEVENLABS_API_KEY", settings.elevenlabs_api_key, "Optional flagship voice cloning"),
+        ("ALIYUN_ACCESS_KEY_ID", settings.aliyun_access_key_id, "Optional cloud clean erase (IMS)"),
+    ]
+    for env_name, val, desc in key_checks:
+        configured = bool(val)
+        table.add_row(
+            f"Env: {env_name}",
+            _status_style(CheckStatus.PASS if configured else CheckStatus.SKIP),
+            f"{'Configured' if configured else 'Not set'} — {desc}",
+        )
+
+    console.print(table)
+
+
+@app.command("ingest")
+def ingest_cmd(
+    source: Annotated[str, typer.Argument(help="Local video file path or remote URL (yt-dlp).")],
+    output_dir: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Output directory for WAVs and media_info.json.",
+        ),
+    ] = Path("work/01_ingest"),
+    copy_video: Annotated[
+        bool,
+        typer.Option("--copy-video", help="Copy local source video into output directory."),
+    ] = False,
+    verify: Annotated[
+        bool,
+        typer.Option("--verify/--no-verify", help="Run deterministic Atom 01 checks."),
+    ] = True,
+) -> None:
+    """Atom 01: Acquire local video or URL, inspect streams, and extract 48k + 16k WAVs."""
+    result = run_ingest(source, output_dir, copy_video=copy_video)
+    console.print(
+        f"[green]Ingested[/green] {result.video_path} -> {output_dir} ({result.elapsed_sec}s)"
+    )
+
+    if verify:
+        eval_res = verify_ingest(result)
+        table = Table(title=f"Atom 01 Verification ({eval_res.status.value})")
+        table.add_column("Metric")
+        table.add_column("Value")
+        table.add_column("Threshold")
+        table.add_column("Status")
+        for m in eval_res.metrics:
+            val = f"{m.value}{(' ' + m.unit) if m.unit else ''}"
+            table.add_row(m.name, val, m.threshold or "—", _status_style(m.status))
+        console.print(table)
+        if eval_res.status == CheckStatus.FAIL:
+            raise typer.Exit(code=1)
+
+
+@bench_app.command("list")
+def bench_list_cmd(
+    benchmarks_dir: Annotated[
+        Path,
+        typer.Option("--dir", "-d", help="Path to benchmarks root directory."),
+    ] = Path("benchmarks"),
+) -> None:
+    """List all configured benchmark cases and their media/ground-truth readiness."""
+    cases = discover_cases(benchmarks_dir)
+    table = Table(title=f"Benchmark Cases ({len(cases)})")
+    table.add_column("Case ID", style="cyan")
+    table.add_column("Category")
+    table.add_column("Tier")
+    table.add_column("Aspect")
+    table.add_column("Input Ready")
+    table.add_column("Ground Truth Present")
+
+    for c in cases:
+        gt_list = ", ".join(sorted(c.ground_truth_files)) or "—"
+        table.add_row(
+            c.spec.id,
+            c.spec.category,
+            c.spec.tier,
+            c.spec.aspect_ratio,
+            "[green]YES[/green]" if c.is_ready else "[yellow]NO[/yellow]",
+            gt_list,
+        )
+    console.print(table)
+
+
+@bench_app.command("init-smoke")
+def bench_init_smoke_cmd(
+    benchmarks_dir: Annotated[
+        Path,
+        typer.Option("--dir", "-d", help="Path to benchmarks root directory."),
+    ] = Path("benchmarks"),
+) -> None:
+    """Create a tiny 3-second local synthetic smoke case (`tc00_smoke`) for offline CI."""
+    case_dir = benchmarks_dir / "cases" / "tc00_smoke"
+    case_dir.mkdir(parents=True, exist_ok=True)
+    video_path = create_synthetic_video(case_dir / "input.mp4", duration_sec=3.0)
+    case_yaml = case_dir / "case.yaml"
+    if not case_yaml.exists():
+        case_yaml.write_text(
+            "id: tc00_smoke\n"
+            "title: Synthetic 3s Offline Smoke Fixture\n"
+            "category: knowledge\n"
+            'aspect_ratio: "16:9"\n'
+            "source_lang: zh\n"
+            "target_langs: [en]\n"
+            "tier: B_synthetic\n"
+            "notes: Auto-generated offline FFmpeg fixture for pipeline smoke testing.\n",
+            encoding="utf-8",
+        )
+    console.print(f"[green]Smoke fixture ready:[/green] {video_path}")
+
+
+@bench_app.command("fetch")
+def bench_fetch_cmd(
+    benchmarks_dir: Annotated[
+        Path,
+        typer.Option("--dir", "-d", help="Path to benchmarks root directory."),
+    ] = Path("benchmarks"),
+    tier: Annotated[
+        str,
+        typer.Option(
+            "--tier", "-t", help="Dataset tier to build: L0 (smoke), L1 (dev), L2 (full)."
+        ),
+    ] = "L1",
+) -> None:
+    """Download open dataset slices and synthesize tiered ground-truth benchmark cases."""
+    tier_upper = tier.upper()
+    if tier_upper not in {"L0", "L1", "L2"}:
+        raise typer.BadParameter("tier must be one of: L0, L1, L2")
+    typed_tier: TierName = tier_upper  # type: ignore[assignment]
+    console.print(
+        f"[cyan]Fetching tier {typed_tier} slices & building ground-truth cases...[/cyan]"
+    )
+    built = fetch_tier(benchmarks_dir, tier=typed_tier)
+    for name, path in built.items():
+        console.print(f"  [green]READY[/green] {name}: {path}")
+
+
+@bench_app.command("fetch-l2")
+def bench_fetch_l2_cmd(
+    benchmarks_dir: Annotated[
+        Path,
+        typer.Option("--dir", "-d", help="Path to benchmarks root directory."),
+    ] = Path("benchmarks"),
+    source: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--source",
+            "-s",
+            help=f"Specific L2 source(s). Available: {', '.join(L2_SOURCES)}",
+        ),
+    ] = None,
+) -> None:
+    """Download L2 authoritative Chinese pools (~24+ hours total across 6 open datasets)."""
+    chosen = source or list(L2_SOURCES)
+    console.print(f"[cyan]Fetching L2 authoritative sources: {', '.join(chosen)}[/cyan]")
+    built = fetch_l2_sources(benchmarks_dir, sources=chosen)
+    for name, path in built.items():
+        console.print(f"  [green]READY[/green] {name}: {path}")
+
+
+@bench_app.command("stats")
+def bench_stats_cmd(
+    benchmarks_dir: Annotated[
+        Path,
+        typer.Option("--dir", "-d", help="Path to benchmarks root directory."),
+    ] = Path("benchmarks"),
+) -> None:
+    """Summarize audio/video duration, sentence counts, scenarios, and ground-truth coverage."""
+    import json
+
+    cases = discover_cases(benchmarks_dir)
+    ready_cases = [c for c in cases if c.is_ready and c.spec.id != "tc00_smoke"]
+    tot_dur = 0.0
+    tot_segs = 0
+    tot_chars = 0
+    tot_en_words = 0
+    tot_masks = 0
+
+    table = Table(title="OpenVividDub Benchmark Coverage Stats")
+    table.add_column("Case ID", style="cyan")
+    table.add_column("Category")
+    table.add_column("Aspect")
+    table.add_column("Dur (s)", justify="right")
+    table.add_column("Segs", justify="right")
+    table.add_column("ZH Chars", justify="right")
+    table.add_column("Spks", justify="right")
+    table.add_column("GT Coverage")
+
+    for c in ready_cases:
+        dur = 0.0
+        segs = 0
+        chars = 0
+        spks = c.spec.expected_speakers
+        if "transcript" in c.ground_truth_files:
+            t_data = json.loads(c.ground_truth_files["transcript"].read_text(encoding="utf-8"))
+            dur = float(t_data.get("duration_sec", 0.0))
+            seg_list = t_data.get("segments", [])
+            segs = len(seg_list)
+            chars = sum(len(s.get("text", "")) for s in seg_list)
+            spks = len({s.get("speaker_id", "S0") for s in seg_list})
+        if "translation_en" in c.ground_truth_files:
+            tr_data = json.loads(c.ground_truth_files["translation_en"].read_text(encoding="utf-8"))
+            tot_en_words += sum(
+                len(s.get("translated_text", "").split())
+                for s in tr_data.get("segments", [])
+                if s.get("translated_text", "").strip()
+            )
+        if "subtitle_masks" in c.ground_truth_files:
+            m_data = json.loads(c.ground_truth_files["subtitle_masks"].read_text(encoding="utf-8"))
+            tot_masks += len(m_data.get("events", []))
+
+        tot_dur += dur
+        tot_segs += segs
+        tot_chars += chars
+        table.add_row(
+            c.spec.id,
+            c.spec.category,
+            c.spec.aspect_ratio,
+            f"{dur:.1f}",
+            str(segs),
+            str(chars),
+            str(spks),
+            ", ".join(sorted(c.ground_truth_files)) or "—",
+        )
+
+    console.print(table)
+    console.print(
+        f"[bold]End-to-End Video Cases:[/bold] {len(ready_cases)} ready | "
+        f"{tot_dur:.1f}s ({tot_dur / 60:.1f} min) | {tot_segs} segs | "
+        f"{tot_chars} ZH chars | {tot_en_words} EN ref words | {tot_masks} mask events"
+    )
+
+    datasets_dir = benchmarks_dir / "datasets"
+    if datasets_dir.exists():
+        pool_hours = 0.0
+        pool_items = 0
+        for mf in sorted(datasets_dir.glob("*/manifest.json")):
+            meta = json.loads(mf.read_text(encoding="utf-8"))
+            cnt = int(meta.get("count", 0))
+            hrs = float(meta.get("total_hours", 0.0))
+            if hrs == 0.0 and meta.get("total_duration_sec"):
+                hrs = float(meta["total_duration_sec"]) / 3600.0
+            pool_hours += hrs
+            pool_items += cnt
+            hrs_str = f" | {hrs:.2f}h" if hrs > 0 else ""
+            console.print(
+                f"  [green]Pool[/green] {mf.parent.name}: "
+                f"{cnt} items{hrs_str} ({meta.get('dataset', '')})"
+            )
+        console.print(
+            f"[bold]Total Audio/Video Pool Coverage:[/bold] "
+            f"{pool_items} items | {pool_hours + tot_dur / 3600.0:.2f} hours combined"
+        )
+
+
+@bench_app.command("import")
+def bench_import_cmd(
+    dataset: Annotated[
+        str,
+        typer.Argument(help="Dataset type to import: ch-sims | bovtext | bstc"),
+    ],
+    source_dir: Annotated[
+        Path,
+        typer.Argument(help="Local directory containing the downloaded dataset."),
+    ],
+    benchmarks_dir: Annotated[
+        Path,
+        typer.Option("--dir", "-d", help="Path to benchmarks root directory."),
+    ] = Path("benchmarks"),
+    vtlayout_csv: Annotated[
+        Path | None,
+        typer.Option(
+            "--vtlayout-csv", help="Optional TencentARC/VTLayout category CSV for BOVText."
+        ),
+    ] = None,
+    max_items: Annotated[
+        int,
+        typer.Option("--max-items", "-n", help="Maximum clips/talks to import."),
+    ] = 20,
+) -> None:
+    """Import downloaded OpenDataLab Chinese datasets (CH-SIMS, BOVText, BSTC) into benchmarks."""
+    ds = dataset.lower()
+    if ds == "ch-sims":
+        paths = import_ch_sims(source_dir, benchmarks_dir, max_clips=max_items)
+        console.print(f"[green]Imported {len(paths)} CH-SIMS clips.[/green]")
+    elif ds == "bovtext":
+        mf = import_bovtext(
+            source_dir, benchmarks_dir, vtlayout_csv=vtlayout_csv, max_videos=max_items
+        )
+        console.print(f"[green]Imported BOVText manifest:[/green] {mf}")
+    elif ds == "bstc":
+        mf = import_bstc(source_dir, benchmarks_dir, max_talks=max_items)
+        console.print(f"[green]Imported BSTC manifest:[/green] {mf}")
+    else:
+        raise typer.BadParameter("dataset must be one of: ch-sims, bovtext, bstc")
+
+
+@bench_app.command("run")
+def bench_run_cmd(
+    benchmarks_dir: Annotated[
+        Path,
+        typer.Option("--dir", "-d", help="Path to benchmarks root directory."),
+    ] = Path("benchmarks"),
+    case: Annotated[
+        list[str] | None,
+        typer.Option("--case", "-c", help="Run specific case ID(s). Omit to run all."),
+    ] = None,
+    atom: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--atom",
+            "-a",
+            help=f"Atom(s) to evaluate. Implemented: {', '.join(IMPLEMENTED_ATOMS)}",
+        ),
+    ] = None,
+    baseline: Annotated[
+        Path | None,
+        typer.Option("--baseline", "-b", help="Previous summary.json for regression diff."),
+    ] = None,
+) -> None:
+    """Run automated verification over ready benchmark cases and write report.md."""
+    summary, json_path, md_path = run_benchmark(
+        benchmarks_dir,
+        case_ids=case,
+        atoms=atom,
+        baseline_summary_path=baseline,
+    )
+    console.print(
+        f"Benchmark run [cyan]{summary.run_id}[/cyan] finished: "
+        f"{_status_style(summary.overall_status)} ({summary.total_elapsed_sec:.2f}s)"
+    )
+    console.print(f"  JSON: {json_path}")
+    console.print(f"  Report: {md_path}")
+    if summary.overall_status == CheckStatus.FAIL:
+        raise typer.Exit(code=1)

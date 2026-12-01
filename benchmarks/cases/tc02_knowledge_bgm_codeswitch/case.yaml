@@ -1,0 +1,25 @@
+id: tc02_knowledge_bgm_codeswitch
+title: Chinese Knowledge Video with BGM, Code-Switching, Hardsub & Watermark
+category: knowledge
+aspect_ratio: "16:9"
+source_lang: zh
+target_langs:
+  - en
+tier: B_synthetic
+source_datasets:
+  - AliMeeting / BSTC clean Mandarin speech
+  - Royalty-free BGM
+  - Tears of Steel clean 16:9 clip + burned-in hardsub & top-right logo
+has_bgm: true
+has_hardsub: true
+has_watermark_distractor: true
+expected_speakers: 1
+glossary:
+  大模型: LLM
+  投入产出比: ROI
+  流水线: pipeline
+thresholds:
+  separate_sisdr_min_db: 13.0
+  asr_cer_max: 0.04
+  erase_false_positive_max: 0.03
+notes: Full-truth synthetic case validating SI-SDR separation, glossary fidelity, and non-erasure of corner logo.

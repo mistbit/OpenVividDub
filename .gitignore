@@ -1,0 +1,35 @@
+# Python & uv
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+*.egg-info/
+
+# Environment & secrets
+.env
+.env.local
+*.key
+
+# macOS
+.DS_Store
+
+# Working directories & generated outputs
+work/
+outputs/
+tmp/
+
+# Benchmark media & reports (keep case.yaml templates tracked, ignore large media/artifacts)
+benchmarks/raw/
+benchmarks/datasets/
+benchmarks/reports/
+benchmarks/cases/tc00_smoke/
+benchmarks/cases/*/input.*
+benchmarks/cases/*/ground_truth/*
+benchmarks/cases/tc07_real_production_gold/*
+!benchmarks/cases/tc07_real_production_gold/.gitkeep
+!benchmarks/cases/tc07_real_production_gold/case.yaml

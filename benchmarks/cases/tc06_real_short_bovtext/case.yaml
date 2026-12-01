@@ -1,0 +1,17 @@
+id: tc06_real_short_bovtext
+title: Real Chinese Short Videos — Subtitle vs Title/Scene Text Discrimination
+category: mixed
+aspect_ratio: "9:16"
+source_lang: zh
+target_langs:
+  - en
+tier: A_public
+source_datasets:
+  - BOVText (OpenDataLab) + TencentARC/VTLayout 4-class labels
+has_bgm: true
+has_hardsub: true
+has_watermark_distractor: true
+expected_speakers: 1
+thresholds:
+  erase_false_positive_max: 0.05
+notes: Validates detect_subs F1/IoU and false-positive rejection of top titles, scene signs, and logos.

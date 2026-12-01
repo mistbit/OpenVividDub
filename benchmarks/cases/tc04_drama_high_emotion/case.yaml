@@ -1,0 +1,18 @@
+id: tc04_drama_high_emotion
+title: Short-Drama High Emotion Conflict & Environmental SFX
+category: drama
+aspect_ratio: "9:16"
+source_lang: zh
+target_langs:
+  - en
+tier: A_public
+source_datasets:
+  - CH-SIMS v2 (Mandarin TV/film emotional clips)
+has_bgm: true
+has_hardsub: false
+has_watermark_distractor: false
+expected_speakers: 2
+thresholds:
+  dub_emotion_sim_min: 0.70
+  dub_roundtrip_wer_max: 0.05
+notes: Stress test for emotional prosody transfer (anger, crying, sarcasm, whisper) and SFX retention.

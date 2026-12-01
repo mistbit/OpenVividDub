@@ -1,0 +1,20 @@
+id: tc03_drama_dialogue_overlap
+title: Short-Drama Multi-Speaker Dialogue with Overlap & Suspense BGM
+category: drama
+aspect_ratio: "9:16"
+source_lang: zh
+target_langs:
+  - en
+tier: A_public
+source_datasets:
+  - AliMeeting Eval_Ali (multi-speaker RTTM + near-field IHM)
+  - Royalty-free suspense BGM
+has_bgm: true
+has_hardsub: false
+has_watermark_distractor: false
+expected_speakers: 3
+thresholds:
+  separate_sisdr_min_db: 12.0
+  asr_cer_max: 0.05
+  diarization_der_max: 0.10
+notes: Core short-drama test for diarization DER, zero cross-gender voice swap, and tight dialogue timing.
