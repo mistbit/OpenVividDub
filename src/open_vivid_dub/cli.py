@@ -15,6 +15,9 @@ from rich.table import Table
 from open_vivid_dub import __version__
 from open_vivid_dub.atoms.dub import dub as run_dub
 from open_vivid_dub.atoms.dub import load_speaker_refs, verify_dub
+from open_vivid_dub.atoms.erase import detect_subs as run_detect_subs
+from open_vivid_dub.atoms.erase import erase as run_erase
+from open_vivid_dub.atoms.erase import verify_detect_subs, verify_erase
 from open_vivid_dub.atoms.ingest import ingest as run_ingest
 from open_vivid_dub.atoms.ingest import verify_ingest
 from open_vivid_dub.atoms.mix import mix as run_mix
@@ -34,6 +37,7 @@ from open_vivid_dub.bench.tiers import TierName, fetch_tier
 from open_vivid_dub.config import get_settings
 from open_vivid_dub.media_tools import resolve_ffmpeg, resolve_ffprobe
 from open_vivid_dub.providers.dubbers import DUBBER_REGISTRY
+from open_vivid_dub.providers.erasers import SUB_DETECTOR_REGISTRY, SUB_ERASER_REGISTRY
 from open_vivid_dub.providers.separators import SEPARATOR_REGISTRY
 from open_vivid_dub.providers.transcribers import TRANSCRIBER_REGISTRY
 from open_vivid_dub.providers.translators import TRANSLATOR_REGISTRY
@@ -578,6 +582,126 @@ def mix_cmd(
             raise typer.Exit(code=1)
 
 
+@app.command("detect-subs")
+def detect_subs_cmd(
+    video_path: Annotated[
+        Path,
+        typer.Argument(help="Input video path to scan for hardcoded subtitles."),
+    ],
+    output_dir: Annotated[
+        Path,
+        typer.Option("--output", "-o", help="Output directory for subtitle_masks.json."),
+    ] = Path("work/07_erase"),
+    provider: Annotated[
+        str,
+        typer.Option(
+            "--provider",
+            "-p",
+            help=f"Detector provider ({', '.join(SUB_DETECTOR_REGISTRY.list_names())}).",
+        ),
+    ] = "rapidocr",
+    sample_fps: Annotated[
+        float,
+        typer.Option("--sample-fps", help="Sampling FPS for OCR scanning (default 1.0)."),
+    ] = 1.0,
+    gt_masks: Annotated[
+        Path | None,
+        typer.Option("--gt-masks", help="Optional ground-truth subtitle_masks.json for F1/IoU."),
+    ] = None,
+    verify: Annotated[
+        bool,
+        typer.Option("--verify/--no-verify", help="Run Atom 07A detection verification."),
+    ] = True,
+) -> None:
+    """Atom 07A: Detect hardcoded subtitles and separate them from titles and corner logos."""
+    doc = run_detect_subs(video_path, output_dir, provider=provider, sample_fps=sample_fps)
+    sub_cnt = sum(1 for e in doc.events if e.category == "subtitle")
+    dist_cnt = len(doc.events) - sub_cnt
+    console.print(
+        f"[green]Detected[/green] {sub_cnt} subtitle events + {dist_cnt} protected distractors "
+        f"-> {output_dir / 'subtitle_masks.json'} ({doc.provider}, {doc.elapsed_sec}s)"
+    )
+
+    if verify:
+        eval_res = verify_detect_subs(doc, gt_mask_path=gt_masks)
+        table = Table(title=f"Atom 07A Verification ({eval_res.status.value})")
+        table.add_column("Metric")
+        table.add_column("Value")
+        table.add_column("Threshold")
+        table.add_column("Status")
+        for m in eval_res.metrics:
+            val = f"{m.value}{(' ' + m.unit) if m.unit else ''}"
+            table.add_row(m.name, val, m.threshold or "—", _status_style(m.status))
+        console.print(table)
+        if eval_res.status == CheckStatus.FAIL:
+            raise typer.Exit(code=1)
+
+
+@app.command("erase")
+def erase_cmd(
+    video_path: Annotated[
+        Path,
+        typer.Argument(help="Input video path containing hardcoded subtitles."),
+    ],
+    masks_json: Annotated[
+        Path | None,
+        typer.Option(
+            "--masks",
+            help="Path to subtitle_masks.json (auto-runs RapidOCR detection if omitted).",
+        ),
+    ] = None,
+    output_dir: Annotated[
+        Path,
+        typer.Option("--output", "-o", help="Output directory for clean_video.mp4."),
+    ] = Path("work/07_erase"),
+    provider: Annotated[
+        str | None,
+        typer.Option(
+            "--provider",
+            "-p",
+            help=f"Eraser provider ({', '.join(SUB_ERASER_REGISTRY.list_names())}).",
+        ),
+    ] = None,
+    gt_clean_video: Annotated[
+        Path | None,
+        typer.Option("--gt-clean-video", help="Optional clean_video.mp4 for VMAF & PSNR eval."),
+    ] = None,
+    gt_masks: Annotated[
+        Path | None,
+        typer.Option("--gt-masks", help="Optional ground-truth subtitle_masks.json for PSNR eval."),
+    ] = None,
+    verify: Annotated[
+        bool,
+        typer.Option("--verify/--no-verify", help="Run Atom 07B erasure verification."),
+    ] = True,
+) -> None:
+    """Atom 07B: Erase hardcoded subtitle regions while keeping titles, logos & background safe."""
+    mask_doc = masks_json if masks_json is not None else run_detect_subs(video_path, output_dir)
+    res = run_erase(video_path, mask_doc, output_dir, provider=provider)
+    console.print(
+        f"[green]Erased[/green] {res.input_video_path} -> {res.clean_video_path} "
+        f"({res.provider}:{res.mode}, {res.elapsed_sec}s)"
+    )
+
+    if verify:
+        eval_res = verify_erase(
+            res,
+            gt_clean_video_path=gt_clean_video,
+            gt_mask_path=gt_masks,
+        )
+        table = Table(title=f"Atom 07B Verification ({eval_res.status.value})")
+        table.add_column("Metric")
+        table.add_column("Value")
+        table.add_column("Threshold")
+        table.add_column("Status")
+        for m in eval_res.metrics:
+            val = f"{m.value}{(' ' + m.unit) if m.unit else ''}"
+            table.add_row(m.name, val, m.threshold or "—", _status_style(m.status))
+        console.print(table)
+        if eval_res.status == CheckStatus.FAIL:
+            raise typer.Exit(code=1)
+
+
 @bench_app.command("list")
 def bench_list_cmd(
     benchmarks_dir: Annotated[
@@ -879,6 +1003,13 @@ def bench_run_cmd(
         str | None,
         typer.Option("--dub-model", help="Override Atom 05 HuggingFace TTS model ID."),
     ] = None,
+    erase_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--erase-provider",
+            help=f"Override Atom 07 eraser ({', '.join(SUB_ERASER_REGISTRY.list_names())}).",
+        ),
+    ] = None,
     diarize: Annotated[
         bool,
         typer.Option("--diarize/--no-diarize", help="Enable Pyannote diarization in Atom 03."),
@@ -910,6 +1041,7 @@ def bench_run_cmd(
         translate_model=translate_model,
         dub_provider=dub_provider,
         dub_model=dub_model,
+        erase_provider=erase_provider,
         diarize=diarize,
         enable_llm_judge=llm_judge,
         dub_eval_wer_sim=dub_eval,

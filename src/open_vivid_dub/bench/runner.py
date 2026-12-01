@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from open_vivid_dub.atoms.dub import dub, verify_dub
+from open_vivid_dub.atoms.erase import detect_subs, erase, verify_detect_subs, verify_erase
 from open_vivid_dub.atoms.ingest import ingest, verify_ingest
 from open_vivid_dub.atoms.mix import mix, verify_mix
 from open_vivid_dub.atoms.separate import separate, verify_separate
@@ -18,10 +19,13 @@ from open_vivid_dub.config import get_settings
 from open_vivid_dub.providers.base import (
     BaseDubber,
     BaseSeparator,
+    BaseSubDetector,
+    BaseSubEraser,
     BaseTranscriber,
     BaseTranslator,
 )
 from open_vivid_dub.providers.dubbers import DUBBER_REGISTRY
+from open_vivid_dub.providers.erasers import SUB_DETECTOR_REGISTRY, SUB_ERASER_REGISTRY
 from open_vivid_dub.providers.separators import SEPARATOR_REGISTRY
 from open_vivid_dub.providers.transcribers import TRANSCRIBER_REGISTRY, extract_speaker_refs
 from open_vivid_dub.providers.translators import TRANSLATOR_REGISTRY
@@ -35,11 +39,21 @@ from open_vivid_dub.schemas import (
     IngestResult,
     SeparateResult,
     SpeakerRef,
+    SubtitleMaskDoc,
     TranscriptDoc,
     TranslatedDoc,
 )
 
-IMPLEMENTED_ATOMS = ("ingest", "separate", "transcribe", "translate", "dub", "mix")
+IMPLEMENTED_ATOMS = (
+    "ingest",
+    "separate",
+    "transcribe",
+    "translate",
+    "dub",
+    "mix",
+    "detect_subs",
+    "erase",
+)
 
 
 def _current_git_sha(cwd: Path) -> str:
@@ -74,6 +88,8 @@ def _run_case_atoms(
     transcriber_instance: BaseTranscriber | None = None,
     translator_instance: BaseTranslator | None = None,
     dubber_instance: BaseDubber | None = None,
+    sub_detector_instance: BaseSubDetector | None = None,
+    sub_eraser_instance: BaseSubEraser | None = None,
     diarize: bool = True,
     enable_llm_judge: bool = False,
     dub_eval_wer_sim: bool = True,
@@ -98,6 +114,7 @@ def _run_case_atoms(
     transcript_doc: TranscriptDoc | None = None
     translated_doc: TranslatedDoc | None = None
     dub_manifest: DubManifest | None = None
+    mask_doc: SubtitleMaskDoc | None = None
 
     for atom in atoms:
         if atom == "ingest":
@@ -331,6 +348,75 @@ def _run_case_atoms(
                 max_speed_ratio=case.spec.thresholds.translate_max_cps_ratio,
             )
             atom_results.append(eval_res)
+        elif atom == "detect_subs":
+            if case.spec.aspect_ratio == "audio":
+                atom_results.append(
+                    AtomEvalResult(
+                        atom="detect_subs",
+                        status=CheckStatus.SKIP,
+                        anomalies=[
+                            AnomalyItem(
+                                case_id=case.spec.id,
+                                atom="detect_subs",
+                                location="input",
+                                reason="Audio-only case skipped for subtitle detection.",
+                                severity=CheckStatus.SKIP,
+                            )
+                        ],
+                    )
+                )
+                continue
+            video_in = Path(ingest_res.video_path) if ingest_res is not None else case.input_media
+            mask_doc = detect_subs(
+                video_in,
+                case_work / "07_erase",
+                detector_instance=sub_detector_instance,
+            )
+            eval_res = verify_detect_subs(
+                mask_doc,
+                case_id=case.spec.id,
+                gt_mask_path=case.ground_truth_files.get("subtitle_masks"),
+                max_false_positive_rate=case.spec.thresholds.erase_false_positive_max,
+            )
+            atom_results.append(eval_res)
+        elif atom == "erase":
+            if case.spec.aspect_ratio == "audio":
+                atom_results.append(
+                    AtomEvalResult(
+                        atom="erase",
+                        status=CheckStatus.SKIP,
+                        anomalies=[
+                            AnomalyItem(
+                                case_id=case.spec.id,
+                                atom="erase",
+                                location="input",
+                                reason="Audio-only case skipped for subtitle erasure.",
+                                severity=CheckStatus.SKIP,
+                            )
+                        ],
+                    )
+                )
+                continue
+            video_in = Path(ingest_res.video_path) if ingest_res is not None else case.input_media
+            if mask_doc is None:
+                mask_doc = detect_subs(
+                    video_in,
+                    case_work / "07_erase",
+                    detector_instance=sub_detector_instance,
+                )
+            erase_res = erase(
+                video_in,
+                mask_doc,
+                case_work / "07_erase",
+                eraser_instance=sub_eraser_instance,
+            )
+            eval_res = verify_erase(
+                erase_res,
+                case_id=case.spec.id,
+                gt_clean_video_path=case.ground_truth_files.get("clean_video"),
+                gt_mask_path=case.ground_truth_files.get("subtitle_masks"),
+            )
+            atom_results.append(eval_res)
         else:
             atom_results.append(
                 AtomEvalResult(
@@ -373,6 +459,7 @@ def run_benchmark(
     translate_model: str | None = None,
     dub_provider: str | None = None,
     dub_model: str | None = None,
+    erase_provider: str | None = None,
     diarize: bool = True,
     enable_llm_judge: bool = False,
     dub_eval_wer_sim: bool = True,
@@ -425,6 +512,17 @@ def run_benchmark(
     if "mix" in selected_atoms:
         providers_used["mix"] = "ffmpeg+rubberband+pyloudnorm"
 
+    sub_detector_instance: BaseSubDetector | None = None
+    if "detect_subs" in selected_atoms or "erase" in selected_atoms:
+        sub_detector_instance = SUB_DETECTOR_REGISTRY.create("rapidocr")
+        providers_used["detect_subs"] = sub_detector_instance.name
+
+    sub_eraser_instance: BaseSubEraser | None = None
+    if "erase" in selected_atoms:
+        erase_name = erase_provider or get_settings().erase_provider
+        sub_eraser_instance = SUB_ERASER_REGISTRY.create(erase_name)
+        providers_used["erase"] = erase_name
+
     case_summaries: list[CaseEvalSummary] = []
     all_anomalies: list[AnomalyItem] = []
 
@@ -438,6 +536,8 @@ def run_benchmark(
                 transcriber_instance=asr_instance,
                 translator_instance=tr_instance,
                 dubber_instance=dub_instance,
+                sub_detector_instance=sub_detector_instance,
+                sub_eraser_instance=sub_eraser_instance,
                 diarize=diarize,
                 enable_llm_judge=enable_llm_judge,
                 dub_eval_wer_sim=dub_eval_wer_sim,

@@ -16,6 +16,12 @@ from open_vivid_dub.providers.dubbers import (
     ChatterboxMLXDubber,
     Qwen3MLXDubber,
 )
+from open_vivid_dub.providers.erasers import (
+    SUB_DETECTOR_REGISTRY,
+    SUB_ERASER_REGISTRY,
+    OpenCVFastSubEraser,
+    RapidOCRSubDetector,
+)
 from open_vivid_dub.providers.separators import (
     DEFAULT_MODEL_FILES,
     SEPARATOR_REGISTRY,
@@ -41,6 +47,8 @@ __all__ = [
     "DEFAULT_WHISPER_REPOS",
     "DUBBER_REGISTRY",
     "SEPARATOR_REGISTRY",
+    "SUB_DETECTOR_REGISTRY",
+    "SUB_ERASER_REGISTRY",
     "TRANSCRIBER_REGISTRY",
     "TRANSLATOR_REGISTRY",
     "BaseDubber",
@@ -53,9 +61,11 @@ __all__ = [
     "MLXAudioSeparatorProvider",
     "MLXWhisperTranscriber",
     "OpenAICompatTranslator",
+    "OpenCVFastSubEraser",
     "ProviderRegistry",
     "PyannoteDiarizer",
     "Qwen3ASRTranscriber",
     "Qwen3MLXDubber",
+    "RapidOCRSubDetector",
     "SpeakerTurn",
 ]

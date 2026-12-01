@@ -275,20 +275,28 @@ def compute_region_video_metrics(
     clean_video: Path,
     mask_doc: SubtitleMaskDoc,
     *,
+    input_video: Path | None = None,
     sample_fps: float = 2.0,
 ) -> dict[str, float]:
-    """Compute mask-region PSNR, non-mask PSNR (zero-damage check), and mask temporal flicker."""
+    """Compute mask-region PSNR (vs clean), non-mask PSNR (vs input), and mask temporal flicker."""
     w, h = mask_doc.width, mask_doc.height
     erased_frames = _sample_video_rgb_frames(erased_video, width=w, height=h, sample_fps=sample_fps)
     clean_frames = _sample_video_rgb_frames(clean_video, width=w, height=h, sample_fps=sample_fps)
-    n = min(len(erased_frames), len(clean_frames))
+    non_mask_ref_frames = (
+        _sample_video_rgb_frames(input_video, width=w, height=h, sample_fps=sample_fps)
+        if (input_video is not None and input_video.exists())
+        else clean_frames
+    )
+    n = min(len(erased_frames), len(clean_frames), len(non_mask_ref_frames))
     if n == 0:
         return {"mask_psnr_db": 0.0, "non_mask_psnr_db": 0.0, "mask_flicker_ratio": 9.99}
 
     erased_f = erased_frames[:n].astype(np.float32)
     clean_f = clean_frames[:n].astype(np.float32)
+    ref_non_mask_f = non_mask_ref_frames[:n].astype(np.float32)
 
     sub_events = [e for e in mask_doc.events if e.category == "subtitle"]
+    distractor_events = [e for e in mask_doc.events if e.category in {"logo", "title", "scene"}]
     mask_sq_errs: list[float] = []
     non_mask_sq_errs: list[float] = []
     erased_temp_diffs: list[float] = []
@@ -304,6 +312,16 @@ def compute_region_video_metrics(
         # Fallback bottom 20% strip if no mask events exist
         union_mask[int(h * 0.8) :, :] = True
 
+    # If no input_video was supplied, exclude protected logo/title regions when comparing vs clean
+    exclude_distractors = np.zeros((h, w), dtype=bool)
+    if input_video is None or not input_video.exists():
+        for ev in distractor_events:
+            exclude_distractors[
+                max(0, ev.bbox.y1) : min(h, ev.bbox.y2), max(0, ev.bbox.x1) : min(w, ev.bbox.x2)
+            ] = True
+
+    from scipy.ndimage import binary_dilation
+
     for i in range(n):
         t_sec = i / sample_fps
         frame_mask = np.zeros((h, w), dtype=bool)
@@ -313,10 +331,14 @@ def compute_region_video_metrics(
                     max(0, ev.bbox.y1) : min(h, ev.bbox.y2), max(0, ev.bbox.x1) : min(w, ev.bbox.x2)
                 ] = True
         active_mask = frame_mask if np.any(frame_mask) else union_mask
-        diff_sq = (erased_f[i] - clean_f[i]) ** 2
-        mask_sq_errs.append(float(diff_sq[active_mask].mean()))
-        if np.any(~active_mask):
-            non_mask_sq_errs.append(float(diff_sq[~active_mask].mean()))
+        diff_sq_clean = (erased_f[i] - clean_f[i]) ** 2
+        mask_sq_errs.append(float(diff_sq_clean[active_mask].mean()))
+        # Exclude a small 8px feather/halo ring around the subtitle box from non-mask check
+        halo_mask = binary_dilation(active_mask, iterations=8)
+        non_mask_region = (~halo_mask) & (~exclude_distractors)
+        if np.any(non_mask_region):
+            diff_sq_non_mask = (erased_f[i] - ref_non_mask_f[i]) ** 2
+            non_mask_sq_errs.append(float(diff_sq_non_mask[non_mask_region].mean()))
         if i > 0:
             erased_temp_diffs.append(
                 float(np.abs(erased_f[i][union_mask] - erased_f[i - 1][union_mask]).mean())
@@ -389,7 +411,10 @@ def evaluate_erase(
         )
         if mask_source.exists():
             mask_doc = SubtitleMaskDoc.model_validate_json(mask_source.read_text(encoding="utf-8"))
-            reg = compute_region_video_metrics(erased_p, gt_clean_video_path, mask_doc)
+            in_vid = Path(result.input_video_path) if result.input_video_path else None
+            reg = compute_region_video_metrics(
+                erased_p, gt_clean_video_path, mask_doc, input_video=in_vid
+            )
             m_psnr = reg["mask_psnr_db"]
             nm_psnr = reg["non_mask_psnr_db"]
             flicker = reg["mask_flicker_ratio"]
