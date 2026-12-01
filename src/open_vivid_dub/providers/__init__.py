@@ -22,12 +22,17 @@ from open_vivid_dub.providers.transcribers import (
     Qwen3ASRTranscriber,
     SpeakerTurn,
 )
+from open_vivid_dub.providers.translators import (
+    TRANSLATOR_REGISTRY,
+    OpenAICompatTranslator,
+)
 
 __all__ = [
     "DEFAULT_MODEL_FILES",
     "DEFAULT_WHISPER_REPOS",
     "SEPARATOR_REGISTRY",
     "TRANSCRIBER_REGISTRY",
+    "TRANSLATOR_REGISTRY",
     "BaseDubber",
     "BaseSeparator",
     "BaseSubDetector",
@@ -36,6 +41,7 @@ __all__ = [
     "BaseTranslator",
     "MLXAudioSeparatorProvider",
     "MLXWhisperTranscriber",
+    "OpenAICompatTranslator",
     "ProviderRegistry",
     "PyannoteDiarizer",
     "Qwen3ASRTranscriber",

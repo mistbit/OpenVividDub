@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import urllib.request
 from collections import Counter
 from pathlib import Path
@@ -88,7 +89,9 @@ def run_gemba_mqm_judge(
         "You are an expert audiovisual localization MQM judge evaluating Chinese-to-English "
         f"video dubbing scripts (genre: {category}). Score strictly on 0-100 MQM scale "
         "considering: accuracy, idiomatic spoken flow, emotional/dramatic tone retention, "
-        "and dubbing duration fit. Return ONLY valid JSON with keys: "
+        "and dubbing duration fit. Standard Pinyin romanization of Chinese person/place names "
+        "is correct and expected for English dubbing. Return ONLY valid compact JSON (no prose, "
+        "at most 5 brief errors <= 15 words each) with keys: "
         '`{"mqm_score": float, "accuracy": float, "colloquialism": float, '
         '"tone_retention": float, "dubbing_fit": float, '
         '"errors": [{"segment_id": str, "severity": "major"|"minor", "reason": str}]}`.'
@@ -101,7 +104,7 @@ def run_gemba_mqm_judge(
                 {"role": "user", "content": json.dumps(pairs, ensure_ascii=False)},
             ],
             "temperature": 0.1,
-            "max_tokens": 1200,
+            "max_tokens": 2400,
         }
     ).encode("utf-8")
 
@@ -116,14 +119,32 @@ def run_gemba_mqm_judge(
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=45) as resp:
-        raw = json.loads(resp.read().decode("utf-8"))
+    parsed: dict[str, object] | None = None
+    last_err: Exception | None = None
+    for attempt in range(1, 4):
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+            choices = raw["choices"]
+            content = (choices[0]["message"].get("content") or "").strip()
+            content = re.sub(r"<think>.*?</think>", "", content, flags=re.S).strip()
+            fence_match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", content, re.S)
+            json_str = fence_match.group(1) if fence_match else content
+            if not json_str.startswith("{"):
+                i0, i1 = json_str.find("{"), json_str.rfind("}")
+                if i0 != -1 and i1 > i0:
+                    json_str = json_str[i0 : i1 + 1]
+            parsed = json.loads(json_str)
+            break
+        except Exception as exc:
+            last_err = exc
+            if attempt < 3:
+                time.sleep(2.0 * attempt)
+                continue
+            raise
+    if parsed is None:
+        raise RuntimeError(f"GEMBA-MQM judge failed: {last_err}")
 
-    content = (raw["choices"][0]["message"].get("content") or "").strip()
-    # Strip optional markdown code fences
-    fence_match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", content, re.S)
-    json_str = fence_match.group(1) if fence_match else content
-    parsed = json.loads(json_str)
     parsed["judge_model"] = model
     return parsed
 

@@ -9,12 +9,14 @@ from pathlib import Path
 from open_vivid_dub.atoms.ingest import ingest, verify_ingest
 from open_vivid_dub.atoms.separate import separate, verify_separate
 from open_vivid_dub.atoms.transcribe import transcribe, verify_transcribe
+from open_vivid_dub.atoms.translate import translate, verify_translate
 from open_vivid_dub.bench.loader import CaseAvailability, discover_cases
 from open_vivid_dub.bench.report import save_report
 from open_vivid_dub.config import get_settings
-from open_vivid_dub.providers.base import BaseSeparator, BaseTranscriber
+from open_vivid_dub.providers.base import BaseSeparator, BaseTranscriber, BaseTranslator
 from open_vivid_dub.providers.separators import SEPARATOR_REGISTRY
 from open_vivid_dub.providers.transcribers import TRANSCRIBER_REGISTRY
+from open_vivid_dub.providers.translators import TRANSLATOR_REGISTRY
 from open_vivid_dub.schemas import (
     AnomalyItem,
     AtomEvalResult,
@@ -23,9 +25,10 @@ from open_vivid_dub.schemas import (
     CheckStatus,
     IngestResult,
     SeparateResult,
+    TranscriptDoc,
 )
 
-IMPLEMENTED_ATOMS = ("ingest", "separate", "transcribe")
+IMPLEMENTED_ATOMS = ("ingest", "separate", "transcribe", "translate")
 
 
 def _current_git_sha(cwd: Path) -> str:
@@ -58,7 +61,9 @@ def _run_case_atoms(
     *,
     separator_instance: BaseSeparator | None = None,
     transcriber_instance: BaseTranscriber | None = None,
+    translator_instance: BaseTranslator | None = None,
     diarize: bool = True,
+    enable_llm_judge: bool = False,
 ) -> CaseEvalSummary:
     if not case.is_ready or case.input_media is None:
         return CaseEvalSummary(
@@ -77,6 +82,7 @@ def _run_case_atoms(
     atom_results: list[AtomEvalResult] = []
     ingest_res: IngestResult | None = None
     sep_res: SeparateResult | None = None
+    transcript_doc: TranscriptDoc | None = None
 
     for atom in atoms:
         if atom == "ingest":
@@ -115,7 +121,7 @@ def _run_case_atoms(
                     ingest_res = ingest(case.input_media, case_work / "01_ingest")
                 vocals_in = Path(ingest_res.audio_48k_path)
 
-            doc = transcribe(
+            transcript_doc = transcribe(
                 vocals_in,
                 case_work / "03_transcribe",
                 language=case.spec.source_lang,
@@ -124,12 +130,56 @@ def _run_case_atoms(
                 release_memory=False,
             )
             eval_res = verify_transcribe(
-                doc,
+                transcript_doc,
                 case_id=case.spec.id,
                 gt_transcript_path=case.ground_truth_files.get("transcript"),
                 gt_rttm_path=case.ground_truth_files.get("diarization"),
                 max_cer=case.spec.thresholds.asr_cer_max,
                 max_der=case.spec.thresholds.diarization_der_max,
+            )
+            atom_results.append(eval_res)
+        elif atom == "translate":
+            tr_in: TranscriptDoc | Path | None = (
+                transcript_doc
+                if transcript_doc is not None
+                else case.ground_truth_files.get("transcript")
+            )
+            if tr_in is None:
+                atom_results.append(
+                    AtomEvalResult(
+                        atom="translate",
+                        status=CheckStatus.SKIP,
+                        anomalies=[
+                            AnomalyItem(
+                                case_id=case.spec.id,
+                                atom="translate",
+                                location="input",
+                                reason="No transcript available (run transcribe or provide GT).",
+                                severity=CheckStatus.SKIP,
+                            )
+                        ],
+                    )
+                )
+                continue
+            target_lang = case.spec.target_langs[0] if case.spec.target_langs else "en"
+            translated_doc = translate(
+                tr_in,
+                case_work / "04_translate",
+                target_lang=target_lang,
+                glossary=case.spec.glossary or None,
+                category=case.spec.category,
+                max_cps_ratio=case.spec.thresholds.translate_max_cps_ratio,
+                translator_instance=translator_instance,
+            )
+            eval_res = verify_translate(
+                translated_doc,
+                case_id=case.spec.id,
+                category=case.spec.category,
+                glossary=case.spec.glossary or None,
+                gt_translation_path=case.ground_truth_files.get("translation_en"),
+                max_cps_ratio=case.spec.thresholds.translate_max_cps_ratio,
+                min_mqm_score=case.spec.thresholds.translate_mqm_min,
+                enable_llm_judge=enable_llm_judge,
             )
             atom_results.append(eval_res)
         else:
@@ -170,7 +220,10 @@ def run_benchmark(
     work_root: Path | None = None,
     separator_provider: str | None = None,
     asr_provider: str | None = None,
+    translate_provider: str | None = None,
+    translate_model: str | None = None,
     diarize: bool = True,
+    enable_llm_judge: bool = False,
 ) -> tuple[BenchmarkRunSummary, Path, Path]:
     """Execute specified atoms across discovered cases and persist summary.json + report.md."""
     root = benchmarks_root.resolve()
@@ -199,6 +252,15 @@ def run_benchmark(
         asr_instance = TRANSCRIBER_REGISTRY.create(asr_name)
         providers_used["transcribe"] = asr_name + ("+pyannote3.1" if diarize else "")
 
+    tr_instance: BaseTranslator | None = None
+    if "translate" in selected_atoms:
+        tr_name = translate_provider or get_settings().translate_provider
+        tr_kw: dict[str, object] = {}
+        if translate_model is not None:
+            tr_kw["model"] = translate_model
+        tr_instance = TRANSLATOR_REGISTRY.create(tr_name, **tr_kw)
+        providers_used["translate"] = f"{tr_name}:{getattr(tr_instance, 'model', 'default')}"
+
     case_summaries: list[CaseEvalSummary] = []
     all_anomalies: list[AnomalyItem] = []
 
@@ -210,7 +272,9 @@ def run_benchmark(
                 run_work_dir,
                 separator_instance=sep_instance,
                 transcriber_instance=asr_instance,
+                translator_instance=tr_instance,
                 diarize=diarize,
+                enable_llm_judge=enable_llm_judge,
             )
             case_summaries.append(cs)
             for atom_res in cs.atom_results:

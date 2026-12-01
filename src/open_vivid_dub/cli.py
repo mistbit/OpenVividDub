@@ -19,6 +19,8 @@ from open_vivid_dub.atoms.separate import separate as run_separate
 from open_vivid_dub.atoms.separate import verify_separate
 from open_vivid_dub.atoms.transcribe import transcribe as run_transcribe
 from open_vivid_dub.atoms.transcribe import verify_transcribe
+from open_vivid_dub.atoms.translate import translate as run_translate
+from open_vivid_dub.atoms.translate import verify_translate
 from open_vivid_dub.bench.importers import import_bovtext, import_bstc, import_ch_sims
 from open_vivid_dub.bench.l2_fetcher import L2_SOURCES, fetch_l2_sources
 from open_vivid_dub.bench.loader import discover_cases
@@ -29,6 +31,7 @@ from open_vivid_dub.config import get_settings
 from open_vivid_dub.media_tools import resolve_ffmpeg, resolve_ffprobe
 from open_vivid_dub.providers.separators import SEPARATOR_REGISTRY
 from open_vivid_dub.providers.transcribers import TRANSCRIBER_REGISTRY
+from open_vivid_dub.providers.translators import TRANSLATOR_REGISTRY
 from open_vivid_dub.schemas import CheckStatus
 
 app = typer.Typer(
@@ -331,6 +334,99 @@ def transcribe_cmd(
             raise typer.Exit(code=1)
 
 
+@app.command("translate")
+def translate_cmd(
+    transcript_json: Annotated[
+        Path,
+        typer.Argument(help="Path to transcript.json emitted by Atom 03."),
+    ],
+    output_dir: Annotated[
+        Path,
+        typer.Option("--output", "-o", help="Output directory for translation_<lang>.json."),
+    ] = Path("work/04_translate"),
+    provider: Annotated[
+        str | None,
+        typer.Option(
+            "--provider",
+            "-p",
+            help=f"Translator provider ({', '.join(TRANSLATOR_REGISTRY.list_names())}).",
+        ),
+    ] = None,
+    model: Annotated[
+        str | None,
+        typer.Option("--model", "-m", help="Optional LLM model ID override."),
+    ] = None,
+    target_lang: Annotated[
+        str,
+        typer.Option("--target-lang", "-t", help="Target language code (default: en)."),
+    ] = "en",
+    category: Annotated[
+        str,
+        typer.Option("--category", help="Genre style: knowledge | drama | mixed."),
+    ] = "knowledge",
+    glossary_file: Annotated[
+        Path | None,
+        typer.Option("--glossary", "-g", help="Optional JSON/YAML glossary mapping src->tgt."),
+    ] = None,
+    gt_translation: Annotated[
+        Path | None,
+        typer.Option("--gt-translation", help="Optional human translation_en.json for chrF."),
+    ] = None,
+    llm_judge: Annotated[
+        bool,
+        typer.Option("--llm-judge/--no-llm-judge", help="Run cross-family GEMBA-MQM LLM judge."),
+    ] = False,
+    verify: Annotated[
+        bool,
+        typer.Option("--verify/--no-verify", help="Run CPS, glossary, chrF, & MQM verification."),
+    ] = True,
+) -> None:
+    """Atom 04: Context-, glossary-, and duration-aware spoken dubbing translation."""
+    import yaml
+
+    glossary: dict[str, str] | None = None
+    if glossary_file is not None and glossary_file.exists():
+        loaded = yaml.safe_load(glossary_file.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            glossary = {str(k): str(v) for k, v in loaded.items()}
+
+    cat_norm = category if category in ("knowledge", "drama", "mixed") else "knowledge"
+    doc = run_translate(
+        transcript_json,
+        output_dir,
+        provider=provider,
+        model=model,
+        target_lang=target_lang,
+        glossary=glossary,
+        category=cat_norm,  # type: ignore[arg-type]
+    )
+    console.print(
+        f"[green]Translated[/green] {len(doc.segments)} segs "
+        f"({doc.source_lang}->{doc.target_lang}) -> {output_dir} "
+        f"({doc.provider}:{doc.model}, {doc.elapsed_sec}s, est ¥{doc.estimated_cost_cny:.4f})"
+    )
+
+    if verify:
+        eval_res = verify_translate(
+            doc,
+            category=cat_norm,
+            glossary=glossary,
+            gt_translation_path=gt_translation,
+            enable_llm_judge=llm_judge,
+        )
+        table = Table(title=f"Atom 04 Verification ({eval_res.status.value})")
+        table.add_column("Metric")
+        table.add_column("Value")
+        table.add_column("Threshold")
+        table.add_column("Status")
+        for m in eval_res.metrics:
+            val = f"{m.value}{(' ' + m.unit) if m.unit else ''}"
+            table.add_row(m.name, val, m.threshold or "—", _status_style(m.status))
+        console.print(table)
+        if eval_res.status == CheckStatus.FAIL:
+            raise typer.Exit(code=1)
+
+
 @bench_app.command("list")
 def bench_list_cmd(
     benchmarks_dir: Annotated[
@@ -610,10 +706,28 @@ def bench_run_cmd(
             help=f"Override Atom 03 ASR ({', '.join(TRANSCRIBER_REGISTRY.list_names())}).",
         ),
     ] = None,
+    translate_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--translate-provider",
+            help=f"Override Atom 04 translator ({', '.join(TRANSLATOR_REGISTRY.list_names())}).",
+        ),
+    ] = None,
+    translate_model: Annotated[
+        str | None,
+        typer.Option("--translate-model", help="Override Atom 04 LLM model ID."),
+    ] = None,
     diarize: Annotated[
         bool,
         typer.Option("--diarize/--no-diarize", help="Enable Pyannote diarization in Atom 03."),
     ] = True,
+    llm_judge: Annotated[
+        bool,
+        typer.Option(
+            "--llm-judge/--no-llm-judge",
+            help="Run live cross-family GEMBA-MQM judge during Atom 04 benchmark.",
+        ),
+    ] = False,
 ) -> None:
     """Run automated verification over ready benchmark cases and write report.md."""
     summary, json_path, md_path = run_benchmark(
@@ -623,7 +737,10 @@ def bench_run_cmd(
         baseline_summary_path=baseline,
         separator_provider=separator_provider,
         asr_provider=asr_provider,
+        translate_provider=translate_provider,
+        translate_model=translate_model,
         diarize=diarize,
+        enable_llm_judge=llm_judge,
     )
     console.print(
         f"Benchmark run [cyan]{summary.run_id}[/cyan] finished: "
