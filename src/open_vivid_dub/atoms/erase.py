@@ -16,7 +16,7 @@ def detect_subs(
     video_path: Path,
     output_dir: Path,
     *,
-    provider: str = "rapidocr",
+    provider: str | None = None,
     roi: BBox | None = None,
     sample_fps: float = 1.0,
     refine_boundaries: bool = True,
@@ -24,8 +24,9 @@ def detect_subs(
 ) -> SubtitleMaskDoc:
     """Atom 07A: Detect hard subtitles and separate them from logos, titles, and scene text."""
     if detector_instance is None:
+        prov_name = provider or get_settings().detect_subs_provider
         detector_instance = SUB_DETECTOR_REGISTRY.create(
-            provider,
+            prov_name,
             sample_fps=sample_fps,
             refine_boundaries=refine_boundaries,
         )
@@ -71,7 +72,9 @@ def erase(
         else mask_doc
     )
     if eraser_instance is None:
-        prov_name = provider or get_settings().erase_provider
+        prov_name = provider or (
+            "propainter_mps" if mode == "clean" else get_settings().erase_provider
+        )
         eraser_instance = SUB_ERASER_REGISTRY.create(prov_name)
     return eraser_instance.erase(video_path, doc, output_dir, mode=mode)
 

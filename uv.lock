@@ -1616,6 +1616,11 @@ erase = [
     { name = "opencv-python-headless" },
     { name = "rapidocr-onnxruntime" },
 ]
+erase-neural = [
+    { name = "opencv-python-headless" },
+    { name = "rapidocr-onnxruntime" },
+    { name = "torch" },
+]
 eval = [
     { name = "httpx" },
     { name = "jiwer" },
@@ -1652,6 +1657,7 @@ requires-dist = [
     { name = "openai", marker = "extra == 'translate'", specifier = ">=1.55.0" },
     { name = "opencc-python-reimplemented", marker = "extra == 'transcribe'", specifier = ">=0.1.7" },
     { name = "opencv-python-headless", marker = "extra == 'erase'", specifier = ">=4.10.0" },
+    { name = "opencv-python-headless", marker = "extra == 'erase-neural'", specifier = ">=4.10.0" },
     { name = "pyannote-audio", marker = "extra == 'transcribe'", specifier = ">=3.3.0" },
     { name = "pydantic", specifier = ">=2.9.0" },
     { name = "pydantic-settings", specifier = ">=2.6.0" },
@@ -1659,14 +1665,16 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3.0" },
     { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "rapidocr-onnxruntime", marker = "extra == 'erase'", specifier = ">=1.4.0" },
+    { name = "rapidocr-onnxruntime", marker = "extra == 'erase-neural'", specifier = ">=1.4.0" },
     { name = "rich", specifier = ">=13.9.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.7.0" },
     { name = "scipy", marker = "extra == 'eval'", specifier = ">=1.14.0" },
+    { name = "torch", marker = "extra == 'erase-neural'", specifier = ">=2.6.0" },
     { name = "torch", marker = "extra == 'separate'", specifier = ">=2.6.0" },
     { name = "typer", specifier = ">=0.12.5" },
     { name = "yt-dlp", specifier = ">=2025.1.1" },
 ]
-provides-extras = ["dev", "separate", "transcribe", "translate", "dub-local", "dub-cloud", "erase", "eval"]
+provides-extras = ["dev", "separate", "transcribe", "translate", "dub-local", "dub-cloud", "erase", "erase-neural", "eval"]
 
 [[package]]
 name = "openai"

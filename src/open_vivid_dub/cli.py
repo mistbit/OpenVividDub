@@ -596,13 +596,13 @@ def detect_subs_cmd(
         typer.Option("--output", "-o", help="Output directory for subtitle_masks.json."),
     ] = Path("work/07_erase"),
     provider: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--provider",
             "-p",
             help=f"Detector provider ({', '.join(SUB_DETECTOR_REGISTRY.list_names())}).",
         ),
-    ] = "rapidocr",
+    ] = None,
     sample_fps: Annotated[
         float,
         typer.Option("--sample-fps", help="Sampling FPS for OCR scanning (default 1.0)."),
@@ -650,13 +650,23 @@ def erase_cmd(
         Path | None,
         typer.Option(
             "--masks",
-            help="Path to subtitle_masks.json (auto-runs RapidOCR detection if omitted).",
+            help="Path to subtitle_masks.json (auto-runs subtitle detection if omitted).",
         ),
     ] = None,
     output_dir: Annotated[
         Path,
         typer.Option("--output", "-o", help="Output directory for clean_video.mp4."),
     ] = Path("work/07_erase"),
+    detect_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--detect-provider",
+            help=(
+                "Detector provider when --masks omitted "
+                f"({', '.join(SUB_DETECTOR_REGISTRY.list_names())})."
+            ),
+        ),
+    ] = None,
     provider: Annotated[
         str | None,
         typer.Option(
@@ -665,6 +675,10 @@ def erase_cmd(
             help=f"Eraser provider ({', '.join(SUB_ERASER_REGISTRY.list_names())}).",
         ),
     ] = None,
+    mode: Annotated[
+        str,
+        typer.Option("--mode", help="Erasure quality tier: fast (default) | clean (ProPainter)."),
+    ] = "fast",
     gt_clean_video: Annotated[
         Path | None,
         typer.Option("--gt-clean-video", help="Optional clean_video.mp4 for VMAF & PSNR eval."),
@@ -679,8 +693,15 @@ def erase_cmd(
     ] = True,
 ) -> None:
     """Atom 07B: Erase hardcoded subtitle regions while keeping titles, logos & background safe."""
-    mask_doc = masks_json if masks_json is not None else run_detect_subs(video_path, output_dir)
-    res = run_erase(video_path, mask_doc, output_dir, provider=provider)
+    m = mode.lower()
+    if m not in {"fast", "clean"}:
+        raise typer.BadParameter("mode must be one of: fast, clean")
+    mask_doc = (
+        masks_json
+        if masks_json is not None
+        else run_detect_subs(video_path, output_dir, provider=detect_provider)
+    )
+    res = run_erase(video_path, mask_doc, output_dir, provider=provider, mode=m)  # type: ignore[arg-type]
     console.print(
         f"[green]Erased[/green] {res.input_video_path} -> {res.clean_video_path} "
         f"({res.provider}:{res.mode}, {res.elapsed_sec}s)"
@@ -814,6 +835,24 @@ def run_pipeline_cmd(
         bool,
         typer.Option("--diarize/--no-diarize", help="Enable multi-speaker diarization."),
     ] = True,
+    detect_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--detect-provider",
+            help=f"Override Atom 07A detector ({', '.join(SUB_DETECTOR_REGISTRY.list_names())}).",
+        ),
+    ] = None,
+    erase_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--erase-provider",
+            help=f"Override Atom 07B eraser ({', '.join(SUB_ERASER_REGISTRY.list_names())}).",
+        ),
+    ] = None,
+    erase_mode: Annotated[
+        str,
+        typer.Option("--erase-mode", help="Atom 07B erasure tier: fast | clean (ProPainter)."),
+    ] = "fast",
 ) -> None:
     """Run the full 8-atom end-to-end video localization pipeline (`full`, `dub`, or `sub`)."""
     sol = solution.lower()
@@ -822,6 +861,9 @@ def run_pipeline_cmd(
     cat = category.lower()
     if cat not in {"knowledge", "drama", "mixed"}:
         raise typer.BadParameter("category must be one of: knowledge, drama, mixed")
+    emode = erase_mode.lower()
+    if emode not in {"fast", "clean"}:
+        raise typer.BadParameter("erase-mode must be one of: fast, clean")
 
     sol_typed: SolutionMode = sol  # type: ignore[assignment]
     res = run_pipeline(
@@ -834,6 +876,9 @@ def run_pipeline_cmd(
         diarize=diarize,
         bilingual=bilingual,
         box_backdrop=box_backdrop,
+        detect_provider=detect_provider,
+        erase_provider=erase_provider,
+        erase_mode=emode,  # type: ignore[arg-type]
     )
     console.print(
         f"[bold green]Pipeline complete ({res.solution})[/bold green] -> {res.final_video_path}\n"
@@ -1143,11 +1188,18 @@ def bench_run_cmd(
         str | None,
         typer.Option("--dub-model", help="Override Atom 05 HuggingFace TTS model ID."),
     ] = None,
+    detect_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--detect-provider",
+            help=f"Override Atom 07A detector ({', '.join(SUB_DETECTOR_REGISTRY.list_names())}).",
+        ),
+    ] = None,
     erase_provider: Annotated[
         str | None,
         typer.Option(
             "--erase-provider",
-            help=f"Override Atom 07 eraser ({', '.join(SUB_ERASER_REGISTRY.list_names())}).",
+            help=f"Override Atom 07B eraser ({', '.join(SUB_ERASER_REGISTRY.list_names())}).",
         ),
     ] = None,
     diarize: Annotated[
@@ -1181,6 +1233,7 @@ def bench_run_cmd(
         translate_model=translate_model,
         dub_provider=dub_provider,
         dub_model=dub_model,
+        detect_provider=detect_provider,
         erase_provider=erase_provider,
         diarize=diarize,
         enable_llm_judge=llm_judge,

@@ -41,8 +41,8 @@ flowchart LR
     D --> E["05 Dub<br/>Qwen3-TTS MLX 零样本克隆"]
     E --> F["06 Mix<br/>借位对齐 + Rubberband + -14 LUFS"]
     B -. "纯 BGM 轨" .-> F
-    A --> G["07A Detect Subs<br/>RapidOCR + 角标/标题过滤"]
-    G --> H["07B Erase<br/>静帧借位 + ROI Telea 擦除"]
+    A --> G["07A Detect Subs<br/>Apple Vision ANE / RapidOCR + 字幕带先验"]
+    G --> H["07B Erase<br/>静帧借位 + ROI-LaMa / ProPainter MPS"]
     F --> I["08 Render<br/>自适应 ASS/SRT + VideoToolbox"]
     H --> I
 ```
@@ -57,7 +57,7 @@ flowchart LR
 | **04 Translate** | `ovd translate` | `OpenAICompatTranslator`（DeepSeek / OpenAI / Moonshot 等） | `translation_<lang>.json`（含全局译制圣经 + 术语表） | `chrF`、语速比 `<= 1.25x`、术语命中率、跨家族 `GEMBA-MQM` |
 | **05 Dub** | `ovd dub` | `Qwen3-TTS-12Hz-1.7B-Base-8bit` (MLX x-vector) | `dub_manifest.json`, `segments/*.wav` | 回环英文 `ASR WER`、WeSpeaker 跨语种 `SIM`、时长比 |
 | **06 Mix** | `ovd mix` | 静音借位排程 + `ffmpeg-full` `librubberband` + EBU R128 | `dubbed_audio_48k.wav`, `aligned_<lang>.json` | 零重叠（`overlap=0`）、`-14.0 LUFS`、真峰值 `<= -1.0 dBFS` |
-| **07A/B Erase** | `ovd detect-subs` / `ovd erase` | `RapidOCR`（±1 帧二分边界 + 角标/标题过滤）+ `OpenCVFastSubEraser` | `subtitle_masks.json`, `clean_video.mp4` | 检出 `F1`/`IoU`、角标误报率 `FP`、非字幕区 `PSNR`、时域闪烁 |
+| **07A/B Erase** | `ovd detect-subs` / `ovd erase` | `auto`（macOS `apple_vision` ANE / `rapidocr`，两阶段字幕带先验 + 逐行紧凑掩码）+ `lama_mps`（可选 `fast_opencv` / `propainter_mps`） | `subtitle_masks.json`, `clean_video.mp4` | 检出 `F1`/`IoU`、角标误报率 `FP`、非字幕区 `PSNR`、`VMAF`、时域闪烁 |
 | **08 Render** | `ovd render` | 自适应 `PlayRes` ASS/SRT 生成 + `h264_videotoolbox`（自动回退 `libx264`） | `final_dubbed.mp4`, `subtitles_<lang>.ass`, `subtitles_<lang>.srt` | 分辨率一致性、音画漂移 `<= 50 ms`、零字幕重叠、零超行 |
 
 ### 三套端到端方案（`ovd run --solution`）
@@ -123,7 +123,8 @@ uv sync --extra translate --extra erase --extra dev
 #   translate  — openai SDK
 #   dub-local  — mlx-audio (Qwen3-TTS MLX)
 #   dub-cloud  — httpx
-#   erase      — rapidocr-onnxruntime, opencv-python-headless
+#   erase        — rapidocr-onnxruntime, opencv-python-headless
+#   erase-neural — torch, rapidocr-onnxruntime, opencv-python-headless（LaMa / ProPainter MPS）
 #   eval       — numpy, scipy, jiwer, pyloudnorm, httpx
 #   dev        — pytest, ruff
 ```
@@ -283,7 +284,7 @@ uv run ovd bench stats
 ```bash
 uv run ruff check src tests
 uv run pytest
-# Expected: 44 passed
+# Expected: 48 passed
 ```
 
 ### 2. 离线冒烟验证（无需下载数据集、无需 API Key）
@@ -328,6 +329,8 @@ uv run ovd bench run -c tc01_knowledge_clean -c tc02_knowledge_bgm_codeswitch -a
 
 # Atom 07A/B 硬字幕检测与无痕擦除（覆盖知识角标、短剧顶部标题、9:16 动景）
 uv run ovd bench run -c tc02_knowledge_bgm_codeswitch -c tc05_drama_dynamic_hardsub -c l1_s08_hardsub_face_logo -c l1_s09_drama_title_and_subs -a detect_subs -a erase
+# 可选 Apple Silicon GPU 影视级 ProPainter 精修档：
+uv run ovd bench run -c tc02_knowledge_bgm_codeswitch -c tc05_drama_dynamic_hardsub -a detect_subs -a erase --erase-provider propainter_mps
 ```
 
 ### 5. 复现完整 8 原子端到端成片（`01 → 08`）
@@ -418,7 +421,7 @@ xychart-beta
 我们坚持**透明披露本地开源引擎的物理与能力边界**（详见完整记录 [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)）：
 
 1. **高情绪短剧配音（`DUB-01 / DUB-02`）**：默认本地 `Qwen3-TTS-1.7B`（x-vector）在知识科普与常规对话中表现出色且免费，但暂不支持逐句情绪指令与精确 `speed` 控速。商业短剧出海（怒斥、哭腔、急促连台词）建议通过 `DUBBER_REGISTRY` 接入 **MiniMax Speech-2.6-HD** 或 **Fish Audio S1**。
-2. **纯无字幕底片级擦除（`ERS-01`）**：默认 `fast_opencv` 免费且接近 `1x` 实时、对角标与非字幕区零损伤，配合新字幕覆盖（`full` / `sub`）效果干净；若需要不叠新字幕的电影级无痕底片，建议通过 `SUB_ERASER_REGISTRY` 接入云端神经修复（如阿里云 IMS 或 Modal ProPainter）。
+2. **硬字幕擦除画质与速度分级（`ERS-01`）**：Atom 07 现内置三档本地引擎 —— `fast_opencv`（极速 CPU Telea）、`lama_mps`（默认均衡 Metal GPU 裁剪版 Big-LaMa，Apache-2.0，彻底消除 Telea 蝴蝶结涂抹块）与 `propainter_mps`（`--mode clean` / `--erase-mode clean`，纯 MPS 适配版 ROI-ProPainter，将 `tc02`/`tc05` `VMAF` 推升至 **`89.97` / `92.38` (`PASS`)**、`Mask PSNR` 提升 **`+4.86 ~ +6.04 dB`**）。macOS 上 `apple_vision` ANE 检测较 CPU RapidOCR 提速 **3.3×–5.1×** 且消除 PPT/封面误擦。注：ProPainter 运行时缓存权重受 NTU S-Lab License 1.0（非商业用途）约束；商业高速批处理可在 `SUB_ERASER_REGISTRY` 接入 Modal / 阿里云 IMS。
 3. **翻译网关选择（`TRN-01`）**：部分第三方中转代理会对中文人名做透明 PII 脱敏替换，导致英文译文残留汉字人名；生产短剧建议直连官方 DeepSeek / OpenAI / Moonshot API。
 4. **强混响 / 户外强噪（`SEP-01`）**：纯音乐分离模型 `BS-RoFormer` 不包含去混响模块，恶劣远场录音（如 `l1_s07`、`l2_s04`）后续可通过二阶段去混响模型进一步提纯。
 
@@ -430,7 +433,7 @@ xychart-beta
 OpenVividDub/
 ├── src/open_vivid_dub/
 │   ├── atoms/          # 8 个独立原子实现（ingest, separate, transcribe, translate, dub, mix, erase, render）
-│   ├── providers/      # 可热插拔引擎注册表与实现（BS-RoFormer, Qwen3-ASR/TTS, OpenAI-Compat, RapidOCR/OpenCV）
+│   ├── providers/      # 可热插拔引擎注册表与实现（BS-RoFormer, Qwen3-ASR/TTS, OpenAI-Compat, Apple Vision/RapidOCR, LaMa/ProPainter MPS）
 │   ├── schemas/        # 强类型 Pydantic 阶段契约与评测报告 Schema
 │   ├── evals/          # 8 维全自动评测模块（SI-SDR, CER/DER, chrF/MQM, WER/SIM, LUFS, PSNR/VMAF）
 │   ├── bench/          # L0/L1/L2 数据集拉取合成、OpenDataLab 导入、基准运行器与 Markdown/Diff 报告器
@@ -438,7 +441,7 @@ OpenVividDub/
 │   ├── media_tools.py  # ffmpeg-full / ffprobe 能力探测与解析
 │   └── cli.py          # `ovd` 命令行入口
 ├── benchmarks/cases/   # 17 套声明式用例配置与通过阈值（case.yaml，不含大文件）
-├── tests/              # 44 项离线单元测试（覆盖全部 8 原子与评测器）
+├── tests/              # 48 项离线单元测试（覆盖全部 8 原子与评测器）
 ├── docs/
 │   ├── KNOWN_ISSUES.md # 已知问题、实测数据与商业升级路线图
 │   └── assets/         # 实测基准可视化看板图（中/英双版）
@@ -458,5 +461,5 @@ OpenVividDub/
 感谢以下优秀开源项目与公开数据集对 OpenVividDub 的支撑：
 
 - **音频与语音**：[BS-RoFormer](https://github.com/ZFTurbo/Music-Source-Separation-Training) / `mlx-audio-separator`、[Qwen3-ASR & Qwen3-TTS](https://github.com/QwenLM) / `mlx-audio`、[pyannote-audio](https://github.com/pyannote/pyannote-audio)、[WeSpeaker](https://github.com/wenet-e2e/wespeaker)、[FFmpeg & Rubber Band](https://ffmpeg.org/)
-- **视觉与文字**：[RapidOCR](https://github.com/RapidAI/RapidOCR)、[OpenCV](https://opencv.org/)
+- **视觉、OCR 与视频修复**：[Apple Vision](https://developer.apple.com/documentation/vision)、[RapidOCR](https://github.com/RapidAI/RapidOCR)、[OpenCV](https://opencv.org/)、[LaMa](https://github.com/advimman/lama)（Apache-2.0）、[ProPainter](https://github.com/sczhou/ProPainter)（可选运行时缓存权重，受 S-Lab License 1.0 非商业协议约束）
 - **公开基准数据集**：Google FLEURS、ByteDance Seed-TTS-Eval、AliMeeting、CH-SIMS、M3ED、TencentARC/VTLayout、Blender Foundation *Tears of Steel* (CC-BY 3.0)

@@ -41,8 +41,8 @@ flowchart LR
     D --> E["05 Dub<br/>Qwen3-TTS MLX Zero-Shot Clone"]
     E --> F["06 Mix<br/>Pause Borrow + Rubberband + -14 LUFS"]
     B -. "Clean BGM Stem" .-> F
-    A --> G["07A Detect Subs<br/>RapidOCR + Logo/Title Filter"]
-    G --> H["07B Erase<br/>Clean Borrow + ROI Telea Inpaint"]
+    A --> G["07A Detect Subs<br/>Apple Vision ANE / RapidOCR + Band Prior"]
+    G --> H["07B Erase<br/>Static Borrow + ROI-LaMa / ProPainter MPS"]
     F --> I["08 Render<br/>Adaptive ASS/SRT + VideoToolbox"]
     H --> I
 ```
@@ -57,7 +57,7 @@ flowchart LR
 | **04 Translate** | `ovd translate` | `OpenAICompatTranslator` (DeepSeek / OpenAI / Moonshot, etc.) | `translation_<lang>.json` (global story guide + glossary) | `chrF`, speech-rate ratio `<= 1.25x`, glossary hit rate, cross-family `GEMBA-MQM` |
 | **05 Dub** | `ovd dub` | `Qwen3-TTS-12Hz-1.7B-Base-8bit` (MLX x-vector) | `dub_manifest.json`, `segments/*.wav` | Round-trip English `ASR WER`, WeSpeaker cross-lingual `SIM`, duration ratio |
 | **06 Mix** | `ovd mix` | Pause-borrowing scheduler + `ffmpeg-full` `librubberband` + EBU R128 | `dubbed_audio_48k.wav`, `aligned_<lang>.json` | Zero overlaps (`overlap=0`), `-14.0 LUFS`, true peak `<= -1.0 dBFS` |
-| **07A/B Erase** | `ovd detect-subs` / `ovd erase` | `RapidOCR` (±1-frame binary boundary + logo/title filter) + `OpenCVFastSubEraser` | `subtitle_masks.json`, `clean_video.mp4` | Detection `F1`/`IoU`, logo `FP`, non-mask `PSNR`, temporal flicker |
+| **07A/B Erase** | `ovd detect-subs` / `ovd erase` | `auto` (`apple_vision` ANE on macOS / `rapidocr`, 2-stage Y-band prior + tight per-line masks) + `lama_mps` (or `fast_opencv` / `propainter_mps`) | `subtitle_masks.json`, `clean_video.mp4` | Detection `F1`/`IoU`, logo `FP`, non-mask `PSNR`, `VMAF`, temporal flicker |
 | **08 Render** | `ovd render` | Adaptive `PlayRes` ASS/SRT + `h264_videotoolbox` (auto fallback to `libx264`) | `final_dubbed.mp4`, `subtitles_<lang>.ass`, `subtitles_<lang>.srt` | Resolution match, A/V drift `<= 50 ms`, zero subtitle overlaps/overflow |
 
 ### Three Turnkey End-to-End Solutions (`ovd run --solution`)
@@ -123,7 +123,8 @@ uv sync --extra translate --extra erase --extra dev
 #   translate  — openai SDK
 #   dub-local  — mlx-audio (Qwen3-TTS MLX)
 #   dub-cloud  — httpx
-#   erase      — rapidocr-onnxruntime, opencv-python-headless
+#   erase        — rapidocr-onnxruntime, opencv-python-headless
+#   erase-neural — torch, rapidocr-onnxruntime, opencv-python-headless (LaMa / ProPainter MPS)
 #   eval       — numpy, scipy, jiwer, pyloudnorm, httpx
 #   dev        — pytest, ruff
 ```
@@ -283,7 +284,7 @@ uv run ovd bench stats
 ```bash
 uv run ruff check src tests
 uv run pytest
-# Expected: 44 passed
+# Expected: 48 passed
 ```
 
 ### 2. Offline Smoke Check (No Downloads or API Keys Required)
@@ -328,6 +329,8 @@ uv run ovd bench run -c tc01_knowledge_clean -c tc02_knowledge_bgm_codeswitch -a
 
 # Atom 07A/B Hard-subtitle detection & erasure (corner logo, top title, 9:16 dynamic motion)
 uv run ovd bench run -c tc02_knowledge_bgm_codeswitch -c tc05_drama_dynamic_hardsub -c l1_s08_hardsub_face_logo -c l1_s09_drama_title_and_subs -a detect_subs -a erase
+# Optional Apple Silicon GPU cinema-grade ProPainter mode:
+uv run ovd bench run -c tc02_knowledge_bgm_codeswitch -c tc05_drama_dynamic_hardsub -a detect_subs -a erase --erase-provider propainter_mps
 ```
 
 ### 5. Full 8-Atom End-to-End Reproduction (`01 → 08`)
@@ -420,7 +423,7 @@ Validated end-to-end on a real `1280×720` @ 30fps, `300.1 s` Chinese science ex
 We transparently document the physical and modeling limits of the default free local engines (full tracker in [docs/KNOWN_ISSUES.md](docs/KNOWN_ISSUES.md)):
 
 1. **High-Emotion Short-Drama Dubbing (`DUB-01 / DUB-02`)**: Local `Qwen3-TTS-1.7B` (x-vector) excels on knowledge explainers and normal dialogue at zero cost, but lacks per-line emotion tags and native `speed` control. For commercial short dramas (shouting, crying, rapid-fire banter), plug **MiniMax Speech-2.6-HD** or **Fish Audio S1** into `DUBBER_REGISTRY`.
-2. **Clean Text-Free Master Video (`ERS-01`)**: Local `fast_opencv` runs near `1x` real-time with lossless preservation of logos and non-subtitle areas — ideal when covered by new localized subtitles (`full` / `sub`). For cinema-grade text-free masters without replacement subtitles, swap in cloud neural inpainting (Alibaba Cloud IMS or Modal ProPainter) via `SUB_ERASER_REGISTRY`.
+2. **Hard-Subtitle Erasure Quality vs. Speed (`ERS-01`)**: Atom 07 now ships three local tiers — `fast_opencv` (fastest CPU Telea), `lama_mps` (default balanced Metal GPU ROI Big-LaMa, Apache-2.0, eliminates Telea bowtie smears), and `propainter_mps` (`--mode clean` / `--erase-mode clean`, pure-MPS ROI ProPainter, raises `tc02`/`tc05` `VMAF` to **`89.97` / `92.38` (`PASS`)** and `Mask PSNR` by **`+4.86 ~ +6.04 dB`**). On macOS, `apple_vision` ANE OCR speeds up 07A by **3.3×–5.1×** on real 720p video while eliminating PPT/cover false positives. Note that ProPainter runtime weights are governed by NTU S-Lab License 1.0 (non-commercial); for commercial batch workloads at cloud GPU speed, wire Modal / Alibaba Cloud IMS into `SUB_ERASER_REGISTRY`.
 3. **LLM Translation Gateway (`TRN-01`)**: Some third-party API relays silently mask Chinese person names as PII, leaving raw Chinese characters in English output. Prefer direct DeepSeek / OpenAI / Moonshot endpoints in production.
 4. **Severe Room Reverb & Outdoor Noise (`SEP-01`)**: Music separator `BS-RoFormer` does not perform dereverberation; harsh far-field recordings (`l1_s07`, `l2_s04`) benefit from an optional second-stage dereverb/denoise model.
 
@@ -432,7 +435,7 @@ We transparently document the physical and modeling limits of the default free l
 OpenVividDub/
 ├── src/open_vivid_dub/
 │   ├── atoms/          # 8 standalone atomic stages (ingest, separate, transcribe, translate, dub, mix, erase, render)
-│   ├── providers/      # Hot-swappable provider registries (BS-RoFormer, Qwen3-ASR/TTS, OpenAI-Compat, RapidOCR/OpenCV)
+│   ├── providers/      # Hot-swappable provider registries (BS-RoFormer, Qwen3-ASR/TTS, OpenAI-Compat, Apple Vision/RapidOCR, LaMa/ProPainter MPS)
 │   ├── schemas/        # Strict Pydantic stage contracts & evaluation schemas
 │   ├── evals/          # 8-dimensional automated evaluators (SI-SDR, CER/DER, chrF/MQM, WER/SIM, LUFS, PSNR/VMAF)
 │   ├── bench/          # L0/L1/L2 dataset fetchers, OpenDataLab importers, runner & Markdown/Diff reporter
@@ -440,7 +443,7 @@ OpenVividDub/
 │   ├── media_tools.py  # ffmpeg-full / ffprobe & OVD_FFMPEG_BIN resolution
 │   └── cli.py          # Unified `ovd` CLI entrypoint
 ├── benchmarks/cases/   # 17 declarative case configs & thresholds (case.yaml, zero large binaries)
-├── tests/              # 44 offline unit tests covering all 8 atoms and evaluators
+├── tests/              # 48 offline unit tests covering all 8 atoms and evaluators
 ├── docs/
 │   ├── KNOWN_ISSUES.md # Transparent issue log, empirical measurements & upgrade roadmap
 │   └── assets/         # Benchmark dashboard charts (EN & ZH)
@@ -460,5 +463,5 @@ OpenVividDub is released under the [Apache License 2.0](LICENSE).
 We gratefully acknowledge the open-source projects and public datasets that make this project possible:
 
 - **Audio & Speech**: [BS-RoFormer](https://github.com/ZFTurbo/Music-Source-Separation-Training) / `mlx-audio-separator`, [Qwen3-ASR & Qwen3-TTS](https://github.com/QwenLM) / `mlx-audio`, [pyannote-audio](https://github.com/pyannote/pyannote-audio), [WeSpeaker](https://github.com/wenet-e2e/wespeaker), [FFmpeg & Rubber Band](https://ffmpeg.org/)
-- **Vision & OCR**: [RapidOCR](https://github.com/RapidAI/RapidOCR), [OpenCV](https://opencv.org/)
+- **Vision, OCR & Video Inpainting**: [Apple Vision](https://developer.apple.com/documentation/vision), [RapidOCR](https://github.com/RapidAI/RapidOCR), [OpenCV](https://opencv.org/), [LaMa](https://github.com/advimman/lama) (Apache-2.0), [ProPainter](https://github.com/sczhou/ProPainter) (optional runtime-cached weights under S-Lab License 1.0, non-commercial)
 - **Open Benchmark Datasets**: Google FLEURS, ByteDance Seed-TTS-Eval, AliMeeting, CH-SIMS, M3ED, TencentARC/VTLayout, Blender Foundation *Tears of Steel* (CC-BY 3.0)

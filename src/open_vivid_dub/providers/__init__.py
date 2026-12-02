@@ -16,9 +16,14 @@ from open_vivid_dub.providers.dubbers import (
     ChatterboxMLXDubber,
     Qwen3MLXDubber,
 )
+from open_vivid_dub.providers.erase_neural import (
+    LaMaMPSSubEraser,
+    ProPainterMPSSubEraser,
+)
 from open_vivid_dub.providers.erasers import (
     SUB_DETECTOR_REGISTRY,
     SUB_ERASER_REGISTRY,
+    AppleVisionSubDetector,
     OpenCVFastSubEraser,
     RapidOCRSubDetector,
 )
@@ -51,6 +56,7 @@ __all__ = [
     "SUB_ERASER_REGISTRY",
     "TRANSCRIBER_REGISTRY",
     "TRANSLATOR_REGISTRY",
+    "AppleVisionSubDetector",
     "BaseDubber",
     "BaseSeparator",
     "BaseSubDetector",
@@ -58,10 +64,12 @@ __all__ = [
     "BaseTranscriber",
     "BaseTranslator",
     "ChatterboxMLXDubber",
+    "LaMaMPSSubEraser",
     "MLXAudioSeparatorProvider",
     "MLXWhisperTranscriber",
     "OpenAICompatTranslator",
     "OpenCVFastSubEraser",
+    "ProPainterMPSSubEraser",
     "ProviderRegistry",
     "PyannoteDiarizer",
     "Qwen3ASRTranscriber",

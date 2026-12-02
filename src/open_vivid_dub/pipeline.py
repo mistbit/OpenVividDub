@@ -54,7 +54,9 @@ def run_pipeline(
     translate_provider: str | None = None,
     translate_model: str | None = None,
     dub_provider: str | None = None,
+    detect_provider: str | None = None,
     erase_provider: str | None = None,
+    erase_mode: Literal["fast", "clean"] = "fast",
 ) -> PipelineResult:
     """Execute an end-to-end localization pipeline (`full`, `dub`, or `sub`) over all 8 atoms."""
     t0 = time.perf_counter()
@@ -126,7 +128,7 @@ def run_pipeline(
     video_for_render = Path(ingest_res.video_path)
     do_erase = erase_hardsubs if erase_hardsubs is not None else (solution in {"full", "sub"})
     if do_erase and ingest_res.media_info.video is not None:
-        mask_doc = detect_subs(video_for_render, out / "07_erase")
+        mask_doc = detect_subs(video_for_render, out / "07_erase", provider=detect_provider)
         steps.append("07a_detect_subs")
         if any(e.category == "subtitle" for e in mask_doc.events):
             erase_res = erase(
@@ -134,6 +136,7 @@ def run_pipeline(
                 mask_doc,
                 out / "07_erase",
                 provider=erase_provider,
+                mode=erase_mode,
             )
             total_cost += erase_res.estimated_cost_cny
             video_for_render = Path(erase_res.clean_video_path)

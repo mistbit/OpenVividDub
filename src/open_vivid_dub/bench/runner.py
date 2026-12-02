@@ -522,6 +522,7 @@ def run_benchmark(
     translate_model: str | None = None,
     dub_provider: str | None = None,
     dub_model: str | None = None,
+    detect_provider: str | None = None,
     erase_provider: str | None = None,
     diarize: bool = True,
     enable_llm_judge: bool = False,
@@ -577,7 +578,8 @@ def run_benchmark(
 
     sub_detector_instance: BaseSubDetector | None = None
     if "detect_subs" in selected_atoms or "erase" in selected_atoms:
-        sub_detector_instance = SUB_DETECTOR_REGISTRY.create("rapidocr")
+        det_name = detect_provider or get_settings().detect_subs_provider
+        sub_detector_instance = SUB_DETECTOR_REGISTRY.create(det_name)
         providers_used["detect_subs"] = sub_detector_instance.name
 
     sub_eraser_instance: BaseSubEraser | None = None
