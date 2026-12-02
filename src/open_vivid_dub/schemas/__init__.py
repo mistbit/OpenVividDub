@@ -17,11 +17,25 @@ from open_vivid_dub.schemas.evaluation import (
     CheckStatus,
     MetricItem,
 )
+from open_vivid_dub.schemas.fetch import (
+    FetchAuthState,
+    FetchResult,
+    RemoteAudioStream,
+    RemoteVideoStream,
+    VideoPartInfo,
+    VideoSniffResult,
+)
 from open_vivid_dub.schemas.media import (
     AudioStreamInfo,
     IngestResult,
     MediaInfo,
     VideoStreamInfo,
+)
+from open_vivid_dub.schemas.publish import (
+    PublishCheck,
+    PublishManifest,
+    PublishMetadata,
+    PublishSubtitle,
 )
 from open_vivid_dub.schemas.subtitle import (
     BBox,
@@ -56,10 +70,18 @@ __all__ = [
     "DubManifest",
     "DubSegment",
     "EraseResult",
+    "FetchAuthState",
+    "FetchResult",
     "IngestResult",
     "MediaInfo",
     "MetricItem",
     "MixResult",
+    "PublishCheck",
+    "PublishManifest",
+    "PublishMetadata",
+    "PublishSubtitle",
+    "RemoteAudioStream",
+    "RemoteVideoStream",
     "RenderResult",
     "Segment",
     "SeparateResult",
@@ -70,6 +92,8 @@ __all__ = [
     "TranscriptDoc",
     "TranslatedDoc",
     "TranslatedSegment",
+    "VideoPartInfo",
+    "VideoSniffResult",
     "VideoStreamInfo",
     "WordTimestamp",
 ]

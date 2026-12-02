@@ -36,6 +36,16 @@ class Settings(BaseSettings):
     hf_token: str | None = Field(default=None, alias="HF_TOKEN")
     assemblyai_api_key: str | None = Field(default=None, alias="ASSEMBLYAI_API_KEY")
 
+    # Remote video fetcher auth & network defaults (never logged or serialized)
+    fetch_provider: str = Field(default="auto", alias="OVD_FETCH_PROVIDER")
+    fetch_cookies_file: Path | None = Field(default=None, alias="OVD_FETCH_COOKIES_FILE")
+    fetch_cookie: str | None = Field(default=None, alias="OVD_FETCH_COOKIE")
+    fetch_cookies_from_browser: str | None = Field(
+        default="chrome",
+        alias="OVD_FETCH_COOKIES_FROM_BROWSER",
+    )
+    fetch_proxy: str | None = Field(default=None, alias="OVD_FETCH_PROXY")
+
     # Translation & judge LLM keys
     llm_base_url: str = Field(default="https://api.deepseek.com/v1", alias="OVD_LLM_BASE_URL")
     llm_model: str = Field(default="deepseek-chat", alias="OVD_LLM_MODEL")

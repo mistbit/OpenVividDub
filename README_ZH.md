@@ -51,7 +51,7 @@ flowchart LR
 
 | 原子 | CLI 子命令 | 默认本地引擎 | 核心输出物 | 自动化验收指标 |
 | :--- | :--- | :--- | :--- | :--- |
-| **01 Ingest** | `ovd ingest` | `ffprobe` / `ffmpeg` / `yt-dlp` | `media_info.json`, `audio_48k.wav`, `audio_16k.wav` | 48kHz/16kHz 校验、音画时长漂移 `<= 50 ms` |
+| **01 Ingest** | `ovd ingest` *(+ `ovd fetch`)* | `ffprobe` / `ffmpeg` / `FETCHER_REGISTRY`（`bilibili`）+ `yt-dlp` | `media_info.json`, `audio_48k.wav`, `audio_16k.wav` | 48kHz/16kHz 校验、音画时长漂移 `<= 50 ms` |
 | **02 Separate** | `ovd separate` | `BS-RoFormer` (MLX, `overlap=8`) | `vocals.wav`, `bgm.wav` | `vocals/bgm SI-SDR`、BGM 人声残余泄漏率 |
 | **03 Transcribe** | `ovd transcribe` | `Qwen3-ASR-1.7B-8bit` + `ForcedAligner-0.6B` + Pyannote 3.1 + WeSpeaker | `transcript.json`, `speaker_refs/*.wav` | `CER`、`DER`、说话人混淆率、精确说话人数 |
 | **04 Translate** | `ovd translate` | `OpenAICompatTranslator`（DeepSeek / OpenAI / Moonshot 等） | `translation_<lang>.json`（含全局译制圣经 + 术语表） | `chrF`、语速比 `<= 1.25x`、术语命中率、跨家族 `GEMBA-MQM` |
@@ -213,6 +213,54 @@ uv run ovd render      work/demo/07_erase/clean_video.mp4              -o work/d
                        --audio work/demo/06_mix/dubbed_audio_48k.wav \
                        --subtitles work/demo/06_mix/aligned_en.json
 ```
+
+### 嗅探与下载远程视频（`ovd fetch`）
+
+`ovd fetch` 是平台无关的远程视频嗅探与下载原子能力，底层通过 `FETCHER_REGISTRY` 路由（目前实现 `bilibili`；后续接入新站点只需注册新的 `BaseVideoFetcher`）。向 `ovd ingest` 或 `ovd run` 传入已支持站点的链接或 ID 时，也会自动走该能力。
+
+```bash
+# 1. 仅嗅探元信息、登录态、分P与已解锁清晰度（不下载媒体文件）
+uv run ovd fetch "https://www.bilibili.com/video/BV1GJ411x7h7" --sniff-only
+
+# 2. 下载视频 + 封面 + 平台字幕（默认尝试读取本机 Chrome 登录态）
+uv run ovd fetch "BV1GJ411x7h7" -o work/fetch -q 1080p --codec avc --cover --subs
+
+# 3. 仅下载音频轨（.m4a）
+uv run ovd fetch "https://b23.tv/xxxxxx" -o work/fetch --audio-only
+
+# 4. 显式传入 Cookie（适合权限受限终端或服务器；切勿将 Cookie 提交到仓库）
+uv run ovd fetch "BV1GJ411x7h7" --cookies ~/.config/ovd/cookies.txt
+uv run ovd fetch "BV1GJ411x7h7" --cookie "SESSDATA=...; buvid3=..."
+uv run ovd fetch "BV1GJ411x7h7" --cookies-from-browser none   # 强制游客模式（最高 480P）
+```
+
+> B 站游客模式最高仅开放 `480P`（`852×480`）；普通登录态可解锁 `720P`/`1080P`，大会员可解锁 `1080P+`/`4K`/`HDR`/`杜比`。若当前终端无权读取 Chrome Cookie，默认会安全回退到游客模式并提示原因（传 `--strict-auth` 可直接报错阻断）。输出目录包含 `.mp4`/`.m4a`、`sniff_result.json` 与 `fetch_result.json`。
+
+### 生成平台发布包
+
+成片渲染后，用 `ovd prepare-publish` 做离线预检，并把发布物料集中到一个目录。命令和清单按多平台设计，目前只实现 `youtube` 的常规视频规则，不含 Shorts 专项检查。无需登录，也不会上传。
+
+先保存 `publish.json`，填写标题、可选简介和成片的实际音轨语言：
+
+```json
+{
+  "title": "How it works",
+  "description": "An introduction for English-speaking viewers.",
+  "video_language": "en",
+  "rights_confirmed": null,
+  "made_for_kids": null,
+  "contains_synthetic_media": null
+}
+```
+
+```bash
+uv run ovd prepare-publish --platform youtube \
+  --pipeline-result work/demo_dub_only/pipeline_result.json \
+  --metadata publish.json --subtitle-language en --thumbnail cover.png \
+  --output work/publish/youtube-en
+```
+
+已有成片可用 `--video final.mp4` 替代 `--pipeline-result`。包含 SRT 时要显式填写 `--subtitle-language`；可用 `--subtitle captions.srt` 补充或替换原字幕。封面是可选项。新目录包含原样复制的成片、所提供的 SRT 与封面、`title.txt`、`description.txt`，以及使用相对路径的 `publish_manifest.json`。阻塞错误不产出发布包；编码建议和未填写的人工确认项不阻止打包。发布前仍需在 YouTube Studio 确认版权、儿童受众和 AI 披露设置。
 
 ### 方式 C：Python SDK 调用
 
@@ -432,8 +480,9 @@ xychart-beta
 ```text
 OpenVividDub/
 ├── src/open_vivid_dub/
-│   ├── atoms/          # 8 个独立原子实现（ingest, separate, transcribe, translate, dub, mix, erase, render）
-│   ├── providers/      # 可热插拔引擎注册表与实现（BS-RoFormer, Qwen3-ASR/TTS, OpenAI-Compat, Apple Vision/RapidOCR, LaMa/ProPainter MPS）
+│   ├── atoms/          # 独立原子能力（ingest, fetch, separate, transcribe, translate, dub, mix, erase, render, publish）
+│   ├── providers/      # 可热插拔引擎注册表与实现（FETCHER_REGISTRY, BS-RoFormer, Qwen3-ASR/TTS, OpenAI-Compat, Apple Vision/RapidOCR, LaMa/ProPainter MPS）
+│   ├── publishers/     # 平台发布预检规则（YouTube）
 │   ├── schemas/        # 强类型 Pydantic 阶段契约与评测报告 Schema
 │   ├── evals/          # 8 维全自动评测模块（SI-SDR, CER/DER, chrF/MQM, WER/SIM, LUFS, PSNR/VMAF）
 │   ├── bench/          # L0/L1/L2 数据集拉取合成、OpenDataLab 导入、基准运行器与 Markdown/Diff 报告器
@@ -441,7 +490,7 @@ OpenVividDub/
 │   ├── media_tools.py  # ffmpeg-full / ffprobe 能力探测与解析
 │   └── cli.py          # `ovd` 命令行入口
 ├── benchmarks/cases/   # 17 套声明式用例配置与通过阈值（case.yaml，不含大文件）
-├── tests/              # 48 项离线单元测试（覆盖全部 8 原子与评测器）
+├── tests/              # 离线单元测试（覆盖全部原子能力、多平台视频嗅探下载与评测器）
 ├── docs/
 │   ├── KNOWN_ISSUES.md # 已知问题、实测数据与商业升级路线图
 │   └── assets/         # 实测基准可视化看板图（中/英双版）

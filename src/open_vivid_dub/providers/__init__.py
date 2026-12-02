@@ -7,6 +7,7 @@ from open_vivid_dub.providers.base import (
     BaseSubEraser,
     BaseTranscriber,
     BaseTranslator,
+    BaseVideoFetcher,
     ProviderRegistry,
 )
 from open_vivid_dub.providers.dubbers import (
@@ -27,6 +28,8 @@ from open_vivid_dub.providers.erasers import (
     OpenCVFastSubEraser,
     RapidOCRSubDetector,
 )
+from open_vivid_dub.providers.fetch_bilibili import BilibiliFetcher
+from open_vivid_dub.providers.fetchers import FETCHER_REGISTRY, can_fetch_source, resolve_fetcher
 from open_vivid_dub.providers.separators import (
     DEFAULT_MODEL_FILES,
     SEPARATOR_REGISTRY,
@@ -51,6 +54,7 @@ __all__ = [
     "DEFAULT_QWEN3_TTS_MODEL",
     "DEFAULT_WHISPER_REPOS",
     "DUBBER_REGISTRY",
+    "FETCHER_REGISTRY",
     "SEPARATOR_REGISTRY",
     "SUB_DETECTOR_REGISTRY",
     "SUB_ERASER_REGISTRY",
@@ -63,6 +67,8 @@ __all__ = [
     "BaseSubEraser",
     "BaseTranscriber",
     "BaseTranslator",
+    "BaseVideoFetcher",
+    "BilibiliFetcher",
     "ChatterboxMLXDubber",
     "LaMaMPSSubEraser",
     "MLXAudioSeparatorProvider",
@@ -76,4 +82,6 @@ __all__ = [
     "Qwen3MLXDubber",
     "RapidOCRSubDetector",
     "SpeakerTurn",
+    "can_fetch_source",
+    "resolve_fetcher",
 ]

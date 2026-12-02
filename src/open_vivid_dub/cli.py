@@ -6,7 +6,7 @@ import importlib.util
 import platform
 import subprocess
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import typer
 from rich.console import Console
@@ -18,10 +18,19 @@ from open_vivid_dub.atoms.dub import load_speaker_refs, verify_dub
 from open_vivid_dub.atoms.erase import detect_subs as run_detect_subs
 from open_vivid_dub.atoms.erase import erase as run_erase
 from open_vivid_dub.atoms.erase import verify_detect_subs, verify_erase
+from open_vivid_dub.atoms.fetch import download_video as run_download_video
+from open_vivid_dub.atoms.fetch import sniff_video as run_sniff_video
+from open_vivid_dub.atoms.fetch import verify_fetch
 from open_vivid_dub.atoms.ingest import ingest as run_ingest
 from open_vivid_dub.atoms.ingest import verify_ingest
 from open_vivid_dub.atoms.mix import mix as run_mix
 from open_vivid_dub.atoms.mix import verify_mix
+from open_vivid_dub.atoms.publish import (
+    MANIFEST_FILENAME,
+    PUBLISH_PLATFORMS,
+    PublishPreflightError,
+    prepare_publish_package,
+)
 from open_vivid_dub.atoms.render import render as run_render
 from open_vivid_dub.atoms.render import verify_render
 from open_vivid_dub.atoms.separate import separate as run_separate
@@ -38,13 +47,14 @@ from open_vivid_dub.bench.synthesizer import create_synthetic_video
 from open_vivid_dub.bench.tiers import TierName, fetch_tier
 from open_vivid_dub.config import get_settings
 from open_vivid_dub.media_tools import resolve_ffmpeg, resolve_ffprobe
-from open_vivid_dub.pipeline import SolutionMode, run_pipeline
+from open_vivid_dub.pipeline import PipelineResult, SolutionMode, run_pipeline
 from open_vivid_dub.providers.dubbers import DUBBER_REGISTRY
 from open_vivid_dub.providers.erasers import SUB_DETECTOR_REGISTRY, SUB_ERASER_REGISTRY
+from open_vivid_dub.providers.fetchers import FETCHER_REGISTRY
 from open_vivid_dub.providers.separators import SEPARATOR_REGISTRY
 from open_vivid_dub.providers.transcribers import TRANSCRIBER_REGISTRY
 from open_vivid_dub.providers.translators import TRANSLATOR_REGISTRY
-from open_vivid_dub.schemas import CheckStatus
+from open_vivid_dub.schemas import CheckStatus, PublishMetadata
 
 app = typer.Typer(
     name="ovd",
@@ -127,7 +137,8 @@ def doctor_cmd() -> None:
     )
 
     optional_pkgs = [
-        ("yt_dlp", "Atom 01 URL download"),
+        ("httpx", "Remote video fetchers / cloud HTTP"),
+        ("yt_dlp", "Atom 01 & fetcher fallback URL download"),
         ("mlx_audio_separator", "Atom 02 Mel-Band RoFormer (MLX)"),
         ("mlx_whisper", "Atom 03 Whisper Turbo (MLX)"),
         ("pyannote.audio", "Atom 03 Speaker Diarization"),
@@ -150,6 +161,21 @@ def doctor_cmd() -> None:
     key_checks = [
         ("HF_TOKEN", settings.hf_token, "Free token for local pyannote diarization"),
         ("OVD_LLM_API_KEY", settings.llm_api_key, f"Translation LLM ({settings.llm_model})"),
+        (
+            "OVD_FETCH_COOKIES_FILE",
+            str(settings.fetch_cookies_file) if settings.fetch_cookies_file else None,
+            "Optional Netscape cookies.txt for authenticated video fetch",
+        ),
+        (
+            "OVD_FETCH_COOKIE",
+            settings.fetch_cookie,
+            "Optional raw Cookie header for authenticated video fetch",
+        ),
+        (
+            "OVD_FETCH_COOKIES_FROM_BROWSER",
+            settings.fetch_cookies_from_browser,
+            "Browser cookie source for remote video fetch (default: chrome)",
+        ),
         ("GEMINI_API_KEY", settings.gemini_api_key, "Optional multimodal Audio/VLM judge"),
         ("MINIMAX_API_KEY", settings.minimax_api_key, "Optional cloud voice cloning (40 langs)"),
         ("FISH_AUDIO_API_KEY", settings.fish_audio_api_key, "Optional low-cost voice cloning"),
@@ -196,6 +222,198 @@ def ingest_cmd(
     if verify:
         eval_res = verify_ingest(result)
         table = Table(title=f"Atom 01 Verification ({eval_res.status.value})")
+        table.add_column("Metric")
+        table.add_column("Value")
+        table.add_column("Threshold")
+        table.add_column("Status")
+        for m in eval_res.metrics:
+            val = f"{m.value}{(' ' + m.unit) if m.unit else ''}"
+            table.add_row(m.name, val, m.threshold or "—", _status_style(m.status))
+        console.print(table)
+        if eval_res.status == CheckStatus.FAIL:
+            raise typer.Exit(code=1)
+
+
+@app.command("fetch")
+def fetch_cmd(
+    source: Annotated[
+        str,
+        typer.Argument(help="Remote video URL, shortlink, or platform video ID."),
+    ],
+    output_dir: Annotated[
+        Path,
+        typer.Option("--output", "-o", help="Output directory for downloaded media & JSON."),
+    ] = Path("work/fetch"),
+    provider: Annotated[
+        str | None,
+        typer.Option(
+            "--provider",
+            "-p",
+            help=(
+                "Fetcher platform provider (auto or registered: "
+                f"{', '.join(FETCHER_REGISTRY.list_names())})."
+            ),
+        ),
+    ] = None,
+    sniff_only: Annotated[
+        bool,
+        typer.Option(
+            "--sniff-only",
+            "--probe",
+            "-n",
+            help="Sniff video metadata & unlocked qualities without downloading.",
+        ),
+    ] = False,
+    quality: Annotated[
+        str,
+        typer.Option(
+            "--quality",
+            "-q",
+            help="Quality preference: best, 4k, 1080p60, 1080p+, 1080p, 720p, 480p, 360p, or qn.",
+        ),
+    ] = "best",
+    codec: Annotated[
+        Literal["auto", "avc", "hevc", "av1"],
+        typer.Option("--codec", help="Preferred video codec: auto | avc | hevc | av1."),
+    ] = "auto",
+    part: Annotated[
+        int | None,
+        typer.Option("--part", min=1, help="Part/episode index for multi-part videos."),
+    ] = None,
+    audio_only: Annotated[
+        bool,
+        typer.Option("--audio-only", help="Download audio stream only (.m4a)."),
+    ] = False,
+    cover: Annotated[
+        bool,
+        typer.Option("--cover", help="Also download cover image."),
+    ] = False,
+    subtitles: Annotated[
+        bool,
+        typer.Option(
+            "--subtitles",
+            "--subs",
+            help="Also download available platform subtitles (.srt).",
+        ),
+    ] = False,
+    cookies_file: Annotated[
+        Path | None,
+        typer.Option("--cookies", help="Path to Netscape cookies.txt file."),
+    ] = None,
+    cookie_string: Annotated[
+        str | None,
+        typer.Option(
+            "--cookie",
+            help="Raw Cookie header string (e.g. 'SESSDATA=...; buvid3=...').",
+        ),
+    ] = None,
+    cookies_from_browser: Annotated[
+        str,
+        typer.Option(
+            "--cookies-from-browser",
+            help="Browser for cookie extraction (default: chrome; pass 'none' for guest).",
+        ),
+    ] = "auto",
+    strict_auth: Annotated[
+        bool,
+        typer.Option(
+            "--strict-auth",
+            help="Fail instead of falling back to guest mode if browser cookie read fails.",
+        ),
+    ] = False,
+    backend: Annotated[
+        Literal["auto", "native", "yt_dlp"],
+        typer.Option("--backend", help="Fetch backend: auto | native | yt_dlp."),
+    ] = "auto",
+    proxy: Annotated[
+        str | None,
+        typer.Option("--proxy", help="HTTP/SOCKS5 proxy URL, or 'direct' to bypass env proxy."),
+    ] = None,
+    verify: Annotated[
+        bool,
+        typer.Option("--verify/--no-verify", help="Run deterministic FFprobe verification checks."),
+    ] = True,
+) -> None:
+    """Sniff and download remote videos via pluggable platform fetchers (currently: bilibili)."""
+    if sniff_only:
+        sniff_res = run_sniff_video(
+            source,
+            provider=provider,
+            part=part,
+            cookies_file=cookies_file,
+            cookie_string=cookie_string,
+            cookies_from_browser=cookies_from_browser,
+            strict_auth=strict_auth,
+            proxy=proxy,
+            output_dir=output_dir,
+        )
+        if sniff_res.auth_warning:
+            console.print(f"[yellow]Auth notice:[/yellow] {sniff_res.auth_warning}")
+        part_total = max(1, len(sniff_res.parts))
+        console.print(
+            f"[bold cyan]{sniff_res.title}[/bold cyan] "
+            f"({sniff_res.platform} | {sniff_res.video_id or 'fallback'} | "
+            f"P{sniff_res.part_number}/{part_total} | {sniff_res.duration_sec:.1f}s | "
+            f"auth={sniff_res.auth_state} via {sniff_res.auth_source})"
+        )
+        if sniff_res.accept_descriptions:
+            console.print(f"  Declared qualities: {', '.join(sniff_res.accept_descriptions)}")
+        stream_table = Table(
+            title=f"Unlocked Video Streams ({sniff_res.platform}, {sniff_res.elapsed_sec}s)"
+        )
+        stream_table.add_column("QN", justify="right")
+        stream_table.add_column("Label")
+        stream_table.add_column("Resolution")
+        stream_table.add_column("FPS", justify="right")
+        stream_table.add_column("Codec")
+        stream_table.add_column("Bitrate (kbps)", justify="right")
+        for vs in sniff_res.video_streams:
+            stream_table.add_row(
+                str(vs.quality_id),
+                vs.quality_label,
+                f"{vs.width}x{vs.height}",
+                f"{vs.fps:.1f}",
+                vs.codecs_raw,
+                str(round(vs.bandwidth_bps / 1000)),
+            )
+        console.print(stream_table)
+        if sniff_res.audio_streams:
+            audio_desc = ", ".join(
+                f"{a.quality_label} ({a.codecs_raw})" for a in sniff_res.audio_streams[:5]
+            )
+            console.print(f"  Audio streams: {audio_desc}")
+        return
+
+    res = run_download_video(
+        source,
+        output_dir,
+        provider=provider,
+        quality=quality,
+        codec=codec,
+        part=part,
+        audio_only=audio_only,
+        download_cover=cover,
+        download_subtitles=subtitles,
+        cookies_file=cookies_file,
+        cookie_string=cookie_string,
+        cookies_from_browser=cookies_from_browser,
+        strict_auth=strict_auth,
+        backend=backend,
+        proxy=proxy,
+    )
+    if res.auth_warning:
+        console.print(f"[yellow]Auth notice:[/yellow] {res.auth_warning}")
+    if res.quality_degraded and res.degrade_reason:
+        console.print(f"[yellow]Quality degraded:[/yellow] {res.degrade_reason}")
+    console.print(
+        f"[green]Downloaded[/green] ({res.platform}) {res.output_path} "
+        f"({res.selected_quality_label or res.requested_quality}, "
+        f"{res.file_size_bytes / 1_000_000:.2f} MB, {res.elapsed_sec}s)"
+    )
+
+    if verify:
+        eval_res = verify_fetch(res)
+        table = Table(title=f"Fetch Verification ({eval_res.status.value})")
         table.add_column("Metric")
         table.add_column("Value")
         table.add_column("Threshold")
@@ -792,6 +1010,60 @@ def render_cmd(
         console.print(table)
         if eval_res.status == CheckStatus.FAIL:
             raise typer.Exit(code=1)
+
+
+@app.command("prepare-publish")
+def prepare_publish_cmd(
+    platform: Annotated[
+        str, typer.Option(help=f"Target platform ({', '.join(PUBLISH_PLATFORMS)}).")
+    ],
+    metadata_file: Annotated[
+        Path, typer.Option("--metadata", help="Publishing metadata JSON file.")
+    ],
+    output_dir: Annotated[Path, typer.Option("--output", "-o", help="New package directory.")],
+    video: Annotated[Path | None, typer.Option(help="Local video to package.")] = None,
+    pipeline_result: Annotated[
+        Path | None, typer.Option(help="Use video and SRT from an ovd pipeline_result.json.")
+    ] = None,
+    subtitle: Annotated[
+        Path | None, typer.Option(help="Local SRT, overriding any pipeline SRT.")
+    ] = None,
+    subtitle_language: Annotated[
+        str | None, typer.Option(help="Required language tag when including an SRT (e.g. en).")
+    ] = None,
+    thumbnail: Annotated[Path | None, typer.Option(help="Local thumbnail image.")] = None,
+) -> None:
+    """Prepare and preflight a publishing package locally; never upload anything."""
+    if (video is None) == (pipeline_result is None):
+        raise typer.BadParameter("Provide exactly one of --video or --pipeline-result.")
+
+    try:
+        metadata = PublishMetadata.model_validate_json(metadata_file.read_bytes())
+        if pipeline_result is not None:
+            result = PipelineResult.model_validate_json(pipeline_result.read_bytes())
+            video = pipeline_result.parent / result.final_video_path
+            if subtitle is None and result.srt_path:
+                subtitle = pipeline_result.parent / result.srt_path
+        assert video is not None
+        manifest = prepare_publish_package(
+            platform,
+            video,
+            output_dir,
+            metadata=metadata,
+            subtitle_path=subtitle,
+            subtitle_language=subtitle_language,
+            thumbnail_path=thumbnail,
+        )
+    except PublishPreflightError as exc:
+        for check in exc.checks:
+            typer.echo(f"{check.severity.upper()} [{check.code}] {check.message}", err=True)
+        raise typer.Exit(code=1) from exc
+    except (OSError, ValueError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    typer.echo(f"Package prepared: {output_dir / MANIFEST_FILENAME}")
+    for check in manifest.checks:
+        typer.echo(f"{check.severity.upper()} [{check.code}] {check.message}")
 
 
 @app.command("run")

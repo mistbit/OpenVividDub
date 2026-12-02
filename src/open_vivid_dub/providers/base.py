@@ -11,11 +11,13 @@ from open_vivid_dub.schemas import (
     BBox,
     DubManifest,
     EraseResult,
+    FetchResult,
     SeparateResult,
     SpeakerRef,
     SubtitleMaskDoc,
     TranscriptDoc,
     TranslatedDoc,
+    VideoSniffResult,
 )
 
 
@@ -117,3 +119,50 @@ class BaseSubEraser(ABC):
         mode: Literal["fast", "clean"] = "fast",
     ) -> EraseResult:
         """Erase hardcoded subtitles using fast local or clean cloud inpainting."""
+
+
+class BaseVideoFetcher(ABC):
+    name: str
+    platform: str
+    cookie_domains: tuple[str, ...] = ()
+
+    @abstractmethod
+    def supports(self, source: str) -> bool:
+        """Return True if this provider handles the given URL or platform video ID."""
+
+    @abstractmethod
+    def sniff(
+        self,
+        source: str,
+        *,
+        part: int | None = None,
+        cookies_file: Path | None = None,
+        cookie_string: str | None = None,
+        cookies_from_browser: str | None = "auto",
+        strict_auth: bool = False,
+        proxy: str | None = None,
+        output_dir: Path | None = None,
+    ) -> VideoSniffResult:
+        """Sniff remote video metadata and available streams without downloading media."""
+
+    @abstractmethod
+    def download(
+        self,
+        source: str,
+        output_dir: Path,
+        *,
+        quality: str | int = "best",
+        codec: Literal["auto", "avc", "hevc", "av1"] = "auto",
+        part: int | None = None,
+        audio_only: bool = False,
+        download_cover: bool = False,
+        download_subtitles: bool = False,
+        filename_stem: str | None = None,
+        cookies_file: Path | None = None,
+        cookie_string: str | None = None,
+        cookies_from_browser: str | None = "auto",
+        strict_auth: bool = False,
+        backend: Literal["auto", "native", "yt_dlp"] = "auto",
+        proxy: str | None = None,
+    ) -> FetchResult:
+        """Sniff and download a remote video or audio-only track into `output_dir`."""

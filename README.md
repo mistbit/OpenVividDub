@@ -51,7 +51,7 @@ flowchart LR
 
 | Atom | CLI Command | Default Local Engine | Primary Outputs | Automated Verification Metrics |
 | :--- | :--- | :--- | :--- | :--- |
-| **01 Ingest** | `ovd ingest` | `ffprobe` / `ffmpeg` / `yt-dlp` | `media_info.json`, `audio_48k.wav`, `audio_16k.wav` | 48kHz/16kHz spec check, A/V drift `<= 50 ms` |
+| **01 Ingest** | `ovd ingest` *(+ `ovd fetch`)* | `ffprobe` / `ffmpeg` / `FETCHER_REGISTRY` (`bilibili`) + `yt-dlp` | `media_info.json`, `audio_48k.wav`, `audio_16k.wav` | 48kHz/16kHz spec check, A/V drift `<= 50 ms` |
 | **02 Separate** | `ovd separate` | `BS-RoFormer` (MLX, `overlap=8`) | `vocals.wav`, `bgm.wav` | `vocals/bgm SI-SDR`, residual vocal leakage in BGM |
 | **03 Transcribe** | `ovd transcribe` | `Qwen3-ASR-1.7B-8bit` + `ForcedAligner-0.6B` + Pyannote 3.1 + WeSpeaker | `transcript.json`, `speaker_refs/*.wav` | `CER`, `DER`, speaker confusion rate, exact speaker count |
 | **04 Translate** | `ovd translate` | `OpenAICompatTranslator` (DeepSeek / OpenAI / Moonshot, etc.) | `translation_<lang>.json` (global story guide + glossary) | `chrF`, speech-rate ratio `<= 1.25x`, glossary hit rate, cross-family `GEMBA-MQM` |
@@ -213,6 +213,54 @@ uv run ovd render      work/demo/07_erase/clean_video.mp4              -o work/d
                        --audio work/demo/06_mix/dubbed_audio_48k.wav \
                        --subtitles work/demo/06_mix/aligned_en.json
 ```
+
+### Fetch remote videos (`ovd fetch`)
+
+`ovd fetch` provides a platform-agnostic remote video sniffing and downloading atom backed by `FETCHER_REGISTRY` (`bilibili` is currently implemented; additional platforms only require registering a `BaseVideoFetcher`). Registered sources passed to `ovd ingest` or `ovd run` automatically route through `ovd fetch`.
+
+```bash
+# 1. Sniff video metadata, auth status, parts, and unlocked streams without downloading
+uv run ovd fetch "https://www.bilibili.com/video/BV1GJ411x7h7" --sniff-only
+
+# 2. Download video + cover + subtitles (defaults to Chrome browser cookies when permitted)
+uv run ovd fetch "BV1GJ411x7h7" -o work/fetch -q 1080p --codec avc --cover --subs
+
+# 3. Download audio-only track (.m4a)
+uv run ovd fetch "https://b23.tv/xxxxxx" -o work/fetch --audio-only
+
+# 4. Explicit cookie options (for headless/restricted terminals; never commit cookies)
+uv run ovd fetch "BV1GJ411x7h7" --cookies ~/.config/ovd/cookies.txt
+uv run ovd fetch "BV1GJ411x7h7" --cookie "SESSDATA=...; buvid3=..."
+uv run ovd fetch "BV1GJ411x7h7" --cookies-from-browser none   # force guest mode (480p max)
+```
+
+> Guest mode on Bilibili is capped at `480P` (`852×480`); logged-in cookies unlock `720P`/`1080P`, and VIP cookies unlock `1080P+`/`4K`/`HDR`/`Dolby`. If browser cookie access is denied by OS permissions, `ovd fetch` falls back to guest mode with a notice unless `--strict-auth` is set. Outputs include the downloaded `.mp4`/`.m4a`, `sniff_result.json`, and `fetch_result.json`.
+
+### Prepare a publishing package
+
+After rendering, `ovd prepare-publish` checks and bundles local materials for manual upload. The interface is platform-neutral; `youtube` is the currently supported target (standard videos, not Shorts-specific checks). No account, network access, or upload is involved.
+
+Save `publish.json` with a title, an optional description, and the language spoken in the final video:
+
+```json
+{
+  "title": "How it works",
+  "description": "An introduction for English-speaking viewers.",
+  "video_language": "en",
+  "rights_confirmed": null,
+  "made_for_kids": null,
+  "contains_synthetic_media": null
+}
+```
+
+```bash
+uv run ovd prepare-publish --platform youtube \
+  --pipeline-result work/demo_dub_only/pipeline_result.json \
+  --metadata publish.json --subtitle-language en --thumbnail cover.png \
+  --output work/publish/youtube-en
+```
+
+Use `--video final.mp4` instead of `--pipeline-result` for an existing export. Set `--subtitle-language` whenever an SRT is included; add `--subtitle captions.srt` to supply or replace it. A thumbnail is optional. The new directory contains the unchanged video, any supplied SRT and thumbnail, `title.txt`, `description.txt`, and a portable `publish_manifest.json` listing assets and check results. Blocking errors prevent a package from being written; encoding recommendations and unset review decisions do not. Confirm rights, audience, and AI disclosure before publishing, then upload the material in YouTube Studio.
 
 ### Option C: Python SDK
 
@@ -434,8 +482,9 @@ We transparently document the physical and modeling limits of the default free l
 ```text
 OpenVividDub/
 ├── src/open_vivid_dub/
-│   ├── atoms/          # 8 standalone atomic stages (ingest, separate, transcribe, translate, dub, mix, erase, render)
-│   ├── providers/      # Hot-swappable provider registries (BS-RoFormer, Qwen3-ASR/TTS, OpenAI-Compat, Apple Vision/RapidOCR, LaMa/ProPainter MPS)
+│   ├── atoms/          # Standalone atomic stages (ingest, fetch, separate, transcribe, translate, dub, mix, erase, render, publish)
+│   ├── providers/      # Hot-swappable provider registries (FETCHER_REGISTRY, BS-RoFormer, Qwen3-ASR/TTS, OpenAI-Compat, Apple Vision/RapidOCR, LaMa/ProPainter MPS)
+│   ├── publishers/     # Platform publishing preflight checks (YouTube)
 │   ├── schemas/        # Strict Pydantic stage contracts & evaluation schemas
 │   ├── evals/          # 8-dimensional automated evaluators (SI-SDR, CER/DER, chrF/MQM, WER/SIM, LUFS, PSNR/VMAF)
 │   ├── bench/          # L0/L1/L2 dataset fetchers, OpenDataLab importers, runner & Markdown/Diff reporter
@@ -443,7 +492,7 @@ OpenVividDub/
 │   ├── media_tools.py  # ffmpeg-full / ffprobe & OVD_FFMPEG_BIN resolution
 │   └── cli.py          # Unified `ovd` CLI entrypoint
 ├── benchmarks/cases/   # 17 declarative case configs & thresholds (case.yaml, zero large binaries)
-├── tests/              # 48 offline unit tests covering all 8 atoms and evaluators
+├── tests/              # Offline unit tests covering all atoms, remote fetchers, and evaluators
 ├── docs/
 │   ├── KNOWN_ISSUES.md # Transparent issue log, empirical measurements & upgrade roadmap
 │   └── assets/         # Benchmark dashboard charts (EN & ZH)

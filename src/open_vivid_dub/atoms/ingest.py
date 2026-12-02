@@ -45,8 +45,10 @@ def _run_cmd(cmd: list[str], *, error_prefix: str) -> subprocess.CompletedProces
     return proc
 
 
-def probe_media(media_path: Path, *, source_uri: str | None = None) -> MediaInfo:
-    """Inspect a video/audio file with `ffprobe` and return a structured `MediaInfo`."""
+def probe_media(
+    media_path: Path, *, source_uri: str | None = None, local_only: bool = False
+) -> MediaInfo:
+    """Inspect a media file; restrict ffprobe to the file protocol when local_only is set."""
     resolved = media_path.resolve()
     if not resolved.exists():
         raise FileNotFoundError(f"Media file not found: {resolved}")
@@ -56,6 +58,7 @@ def probe_media(media_path: Path, *, source_uri: str | None = None) -> MediaInfo
             resolve_ffprobe(),
             "-v",
             "quiet",
+            *(["-protocol_whitelist", "file"] if local_only else []),
             "-print_format",
             "json",
             "-show_format",
@@ -189,18 +192,26 @@ def ingest(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     source_str = str(source)
-    if _is_url(source_str):
-        video_path = _download_with_ytdlp(source_str, out_dir)
-    else:
-        src_path = Path(source).expanduser().resolve()
-        if not src_path.exists():
-            raise FileNotFoundError(f"Input video not found: {src_path}")
+    local_candidate = Path(source).expanduser()
+    if local_candidate.exists():
+        src_path = local_candidate.resolve()
         if copy_video:
             video_path = out_dir / f"source{src_path.suffix}"
             if src_path != video_path:
                 shutil.copy2(src_path, video_path)
         else:
             video_path = src_path
+    else:
+        from open_vivid_dub.atoms.fetch import download_video
+        from open_vivid_dub.providers.fetchers import can_fetch_source
+
+        if can_fetch_source(source_str):
+            fetch_res = download_video(source_str, out_dir, filename_stem="source")
+            video_path = Path(fetch_res.output_path)
+        elif _is_url(source_str):
+            video_path = _download_with_ytdlp(source_str, out_dir)
+        else:
+            raise FileNotFoundError(f"Input video not found: {local_candidate.resolve()}")
 
     media_info = probe_media(video_path, source_uri=source_str)
     if media_info.audio is None:
