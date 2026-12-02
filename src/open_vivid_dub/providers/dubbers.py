@@ -201,6 +201,7 @@ class _BaseMLXDubber(BaseDubber):
         self._synth_fn = synth_fn
         self._model: Any | None = None
         self._ref_audio_cache: dict[str, Any] = {}
+        self.progress_callback: Any | None = None
 
     def _ensure_model(self) -> Any:
         if self._model is None:
@@ -238,11 +239,11 @@ class _BaseMLXDubber(BaseDubber):
         refs_by_id = {r.speaker_id: r for r in speaker_refs if Path(r.audio_path).exists()}
         fallback_ref = next(iter(refs_by_id.values()), None)
         dub_segments: list[DubSegment] = []
+        valid_segs = [s for s in translated.segments if s.translated_text.strip()]
+        total_segs = len(valid_segs)
 
-        for seg in translated.segments:
+        for idx, seg in enumerate(valid_segs, start=1):
             txt = seg.translated_text.strip()
-            if not txt:
-                continue
             ref = _resolve_speaker_ref(seg.speaker_id, refs_by_id, fallback_ref)
             target_dur = max(0.3, seg.target_duration_sec or (seg.end_sec - seg.start_sec))
 
@@ -305,6 +306,11 @@ class _BaseMLXDubber(BaseDubber):
                     retry_count=retries_used,
                 )
             )
+            if self.progress_callback is not None:
+                try:
+                    self.progress_callback(idx, total_segs, seg.segment_id)
+                except Exception:
+                    pass
 
         elapsed = round(time.perf_counter() - t0, 3)
         return DubManifest(

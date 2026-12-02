@@ -105,21 +105,21 @@
 
 ### P1 — 工程健壮性、输出规格与长片提速
 
-- [ ] **TODO-05 [08 Render] 源码率感知的自适应 VideoToolbox 编码策略（`atoms/render.py` + `cli.py`）**
-  - **方案**：`_adaptive_videotoolbox_bitrate()` 接收源视频码率 `src_bitrate_bps`，按类似 `clamp(src_bitrate * 1.8, min_floor, resolution_cap)`（或采用 VideoToolbox `-q:v` 恒定质量模式）计算目标码率；同时在 CLI `ovd render` / `ovd run` 暴露可选 `--bitrate` 参数。
-  - **验收**：本片（`49.3 MB` 源片）成片体积从 `347 MB` 降至 `~70–120 MB` 合理区间，画质无肉眼劣化。
-- [ ] **TODO-06 [01 Ingest] 兼容网络 MP4 容器音频尾部填充与流偏移（`atoms/ingest.py`）**
+- [x] **TODO-05 [08 Render] 源码率感知的自适应 VideoToolbox 编码策略（`atoms/render.py` + `cli.py`）**
+  - **方案**：`_adaptive_videotoolbox_bitrate()` 接收源视频码率 `src_bitrate_bps`（含经 `07B` 擦除后从 `01_ingest` 透传的原始源码率），按 `clamp(src_bitrate * 1.8, min_floor, resolution_cap)` 计算目标码率；同时在 CLI `ovd render` / `ovd run` 暴露可选 `--bitrate` 参数。
+  - **验收**：实测 90s 低码率 720p 源片（`6.62 MB`）经 `07B` 擦除后再渲染，成片体积从 `60.70 MB` 降至 `15.15 MB`，画质无肉眼劣化。
+- [x] **TODO-06 [01 Ingest] 兼容网络 MP4 容器音频尾部填充与流偏移（`atoms/ingest.py`）**
   - **方案**：
     1. 核查 `verify_ingest()` 中 `av_duration_drift_ms` 判定：区分“容器自身音频流本就比视频流长（`source_audio_dur - source_video_dur`）”与“FFmpeg 提取引入的新漂移”，前者降级为 `WARN` 并注明容器填充，避免合理源片阻塞 CLI 退出码。
     2. 可选在 `_extract_wav()` 或 `mix()` 中自动参考视频时长做安全对齐记录。
   - **验收**：`ovd ingest` 处理 B 站/YouTube 常见 AAC 填充 MP4 时不再误报 `FAIL` 退出。
-- [ ] **TODO-07 [Pipeline] 为 `ovd run` 增加 `--resume` 断点续跑与阶段进度日志（`pipeline.py` + `cli.py`）**
-  - **方案**：支持 `--resume`（检测各子目录产物 JSON 如 `ingest_result.json` / `separate_result.json` / `transcript.json` / `translation_<lang>.json` / `dub_manifest.json` / `mix_result.json` / `subtitle_masks.json` / `erase_result.json` 完整存在且校验有效时自动跳过）；并在每个原子开始/结束时输出 Rich 阶段进度、耗时与预估费用。
-  - **验收**：长视频中断后带 `--resume` 可秒级跳过已完成阶段继续执行。
+- [x] **TODO-07 [Pipeline] 为 `ovd run` 增加 `--resume` 断点续跑与阶段进度日志（`pipeline.py` + `cli.py`）**
+  - **方案**：支持 `--resume`（检测各子目录产物 JSON 如 `ingest_result.json` / `separate_result.json` / `transcript.json` / `translation_<lang>.json` / `dub_manifest.json` / `mix_result.json` / `subtitle_masks.json` / `erase_result.json` 完整存在且校验有效时自动跳过）；并在每个原子开始/结束时输出阶段进度与结构化回调（CLI 与 Web Studio 共享）。
+  - **验收**：长视频中断或暂停审校后带 `--resume` 可秒级跳过已完成阶段继续执行。
 - [ ] **TODO-08 [02 Separate] 纯口播干声自动探测旁路与 `--skip-separate` 选项（`atoms/separate.py` + `pipeline.py` + `cli.py`）**
   - **方案**：
-    1. 在 `ovd run` 暴露 `--skip-separate` 手动旁路开关（直接复用 `source_audio_48k.wav` 为 vocals、生成静音 `bgm.wav`）。
-    2. 探索低开销前置检测（如取片中 3–5 个 5s 片段快速抽样运行轻检或人声间隙底噪评估），确认全片无有效 BGM 时提示或自动旁路。
+    1. *(已完成)* 在 `ovd run` 与 Studio UI 暴露 `--skip-separate` 手动旁路开关（直接复用 48k 立体声为 vocals、生成等长静音 `bgm.wav`）。
+    2. *(待办)* 探索低开销前置检测（如取片中 3–5 个 5s 片段快速抽样运行轻检或人声间隙底噪评估），确认全片无有效 BGM 时提示或自动旁路。
   - **验收**：纯口播 8.5 分钟视频总耗时预计从 `33.5 min` 降至 `~23 min`（节省 ~10 分钟）。
 - [x] **TODO-09 [07A Perf] 优化长视频 OCR 扫描速度（`providers/erase_vision.py` + `providers/erasers.py`）**
   - **方案**：
@@ -131,7 +131,7 @@
 
 ### P2 — 质量细节、CLI 完善与评估打磨
 
-- [ ] **TODO-10 [CLI] `ovd run` 补全关键参数透传（`cli.py`）**
+- [x] **TODO-10 [CLI] `ovd run` 补全关键参数透传（`cli.py`）**
   - **方案**：在 `ovd run` 中暴露 `--glossary / -g`（支持 YAML/JSON 术语表文件，复用 `ovd translate` 已有解析逻辑）、`--skip-separate`、`--bitrate`、`--resume`。
   - **验收**：用户可通过 `ovd run input.mp4 -g glossary.yaml` 一次性锁定专有名词译法（如 `享界V8: Stelato V8`）。
 - [ ] **TODO-11 [03/04/05] 极短句评估口径优化与专有名词热词支持**

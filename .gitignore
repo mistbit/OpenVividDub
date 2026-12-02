@@ -24,6 +24,9 @@ build/
 work/
 outputs/
 tmp/
+web/node_modules/
+web/dist/
+*.tsbuildinfo
 
 # Benchmark media & reports (keep case.yaml templates tracked, ignore large media/artifacts)
 benchmarks/raw/

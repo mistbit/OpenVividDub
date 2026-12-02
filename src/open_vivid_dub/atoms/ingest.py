@@ -320,11 +320,30 @@ def verify_ingest(
             )
         )
         drift_ms = round(abs(v.duration_sec - info_48k.duration_sec) * 1000.0, 2)
+        src_audio_dur = (
+            result.media_info.audio.duration_sec
+            if result.media_info.audio is not None
+            else v.duration_sec
+        )
+        extract_drift_ms = round(abs(src_audio_dur - info_48k.duration_sec) * 1000.0, 2)
+        container_av_diff_ms = round(abs(v.duration_sec - src_audio_dur) * 1000.0, 2)
+        is_container_padding = (
+            drift_ms > max_av_drift_ms
+            and drift_ms <= 500.0
+            and extract_drift_ms <= max(max_av_drift_ms * 4.0, 200.0)
+            and (container_av_diff_ms > 5.0 or info_48k.duration_sec >= v.duration_sec)
+        )
         drift_ok = drift_ms <= max_av_drift_ms
-        drift_status = (
-            CheckStatus.PASS
-            if drift_ok
-            else (CheckStatus.WARN if drift_ms <= max_av_drift_ms * 3 else CheckStatus.FAIL)
+        if drift_ok:
+            drift_status = CheckStatus.PASS
+        elif drift_ms <= max_av_drift_ms * 3 or is_container_padding:
+            drift_status = CheckStatus.WARN
+        else:
+            drift_status = CheckStatus.FAIL
+        drift_note = (
+            f"Source MP4 audio padding/edit-list offset (container diff {container_av_diff_ms} ms)"
+            if is_container_padding and not drift_ok
+            else ""
         )
         metrics.append(
             MetricItem(
@@ -334,6 +353,7 @@ def verify_ingest(
                 threshold=f"<= {max_av_drift_ms} ms",
                 higher_is_better=False,
                 status=drift_status,
+                note=drift_note,
             )
         )
         if drift_status != CheckStatus.PASS:
@@ -344,6 +364,7 @@ def verify_ingest(
                     location="av_sync",
                     reason=(
                         f"A/V duration drift {drift_ms} ms exceeds threshold {max_av_drift_ms} ms"
+                        + (f" ({drift_note})" if drift_note else "")
                     ),
                     severity=drift_status,
                     artifact_path=str(video_path),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import wave
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from open_vivid_dub.config import Settings, get_settings
@@ -12,6 +13,7 @@ from open_vivid_dub.providers.dubbers import DUBBER_REGISTRY
 from open_vivid_dub.schemas import (
     AtomEvalResult,
     DubManifest,
+    DubSegment,
     SpeakerRef,
     TranscriptDoc,
     TranslatedDoc,
@@ -66,8 +68,11 @@ def dub(
     model_id: str | None = None,
     dubber_instance: BaseDubber | None = None,
     release_memory: bool = True,
+    segment_ids: Iterable[str] | None = None,
+    existing_manifest: DubManifest | Path | None = None,
+    progress_callback: Callable[[int, int, str], None] | None = None,
 ) -> DubManifest:
-    """Synthesize voice-cloned speech clips for every segment in a `TranslatedDoc`.
+    """Synthesize voice-cloned speech clips for every (or selected) segment in a `TranslatedDoc`.
 
     Args:
         translated: `TranslatedDoc` instance or path to `translation_<lang>.json` from Atom 04.
@@ -77,6 +82,10 @@ def dub(
         model_id: Optional HuggingFace model ID override.
         dubber_instance: Optional pre-instantiated `BaseDubber` reused across benchmark cases.
         release_memory: Free MLX GPU cache after synthesis (set False when reusing in a batch).
+        segment_ids: Optional subset of segment IDs to synthesize incrementally while preserving
+            all other existing segments from `dub_manifest.json`.
+        existing_manifest: Optional existing `DubManifest` (or path) to merge with on partial dub.
+        progress_callback: Optional `(current, total, segment_id)` callback during synthesis.
     """
     doc = (
         TranslatedDoc.model_validate_json(translated.read_text(encoding="utf-8"))
@@ -89,6 +98,35 @@ def dub(
             "At least one clean speaker reference WAV is required for voice-cloned dubbing."
         )
 
+    out = output_dir.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    manifest_path = out / "dub_manifest.json"
+
+    target_ids: set[str] | None = set(segment_ids) if segment_ids is not None else None
+    prev_manifest: DubManifest | None = None
+    if target_ids is not None:
+        if isinstance(existing_manifest, DubManifest):
+            prev_manifest = existing_manifest
+        elif isinstance(existing_manifest, Path) and existing_manifest.exists():
+            prev_manifest = DubManifest.model_validate_json(
+                existing_manifest.read_text(encoding="utf-8")
+            )
+        elif manifest_path.exists():
+            prev_manifest = DubManifest.model_validate_json(
+                manifest_path.read_text(encoding="utf-8")
+            )
+
+    doc_to_run = (
+        doc.model_copy(
+            update={"segments": [s for s in doc.segments if s.segment_id in target_ids]}
+        )
+        if target_ids is not None
+        else doc
+    )
+
+    if target_ids is not None and not doc_to_run.segments and prev_manifest is not None:
+        return prev_manifest
+
     owned = dubber_instance is None
     if dubber_instance is None:
         provider_name = provider or get_settings().dub_provider
@@ -97,15 +135,50 @@ def dub(
             init_kwargs["model_id"] = model_id
         dubber_instance = DUBBER_REGISTRY.create(provider_name, **init_kwargs)
 
-    out = output_dir.resolve()
-    out.mkdir(parents=True, exist_ok=True)
+    prev_cb = getattr(dubber_instance, "progress_callback", None)
+    if progress_callback is not None and hasattr(dubber_instance, "progress_callback"):
+        dubber_instance.progress_callback = progress_callback  # type: ignore[attr-defined]
     try:
-        manifest = dubber_instance.dub(doc, refs, out)
+        partial_manifest = dubber_instance.dub(doc_to_run, refs, out)
     finally:
+        if progress_callback is not None and hasattr(dubber_instance, "progress_callback"):
+            dubber_instance.progress_callback = prev_cb  # type: ignore[attr-defined]
         if release_memory and owned and hasattr(dubber_instance, "release"):
             dubber_instance.release()
 
-    manifest_path = out / "dub_manifest.json"
+    if target_ids is not None and prev_manifest is not None:
+        new_by_id = {s.segment_id: s for s in partial_manifest.segments}
+        old_by_id = {s.segment_id: s for s in prev_manifest.segments}
+        merged_segments: list[DubSegment] = []
+        for tseg in doc.segments:
+            if not tseg.translated_text.strip():
+                continue
+            if tseg.segment_id in new_by_id:
+                merged_segments.append(new_by_id[tseg.segment_id])
+            elif tseg.segment_id in old_by_id:
+                old_seg = old_by_id[tseg.segment_id]
+                merged_segments.append(
+                    old_seg.model_copy(
+                        update={
+                            "speaker_id": tseg.speaker_id,
+                            "text": tseg.translated_text.strip(),
+                            "target_start_sec": tseg.start_sec,
+                            "target_end_sec": tseg.end_sec,
+                        }
+                    )
+                )
+        manifest = DubManifest(
+            provider=partial_manifest.provider or prev_manifest.provider,
+            target_lang=doc.target_lang,
+            segments=merged_segments,
+            elapsed_sec=round(partial_manifest.elapsed_sec, 3),
+            estimated_cost_cny=round(
+                prev_manifest.estimated_cost_cny + partial_manifest.estimated_cost_cny, 4
+            ),
+        )
+    else:
+        manifest = partial_manifest
+
     manifest_path.write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
     return manifest
 

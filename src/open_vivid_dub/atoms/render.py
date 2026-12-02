@@ -349,15 +349,27 @@ def write_ass_file(
     return ass_path
 
 
-def _adaptive_videotoolbox_bitrate(width: int, height: int) -> str:
+def _adaptive_videotoolbox_bitrate(
+    width: int,
+    height: int,
+    *,
+    src_bitrate_bps: int | None = None,
+) -> str:
     pixels = width * height
     if pixels >= 3840 * 2160 * 0.8:
-        return "22M"
-    if pixels >= 1920 * 1080 * 0.8:
-        return "10M"
-    if pixels >= 1280 * 720 * 0.8:
-        return "5500k"
-    return "2500k"
+        min_kbps, cap_kbps = 6000, 22000
+    elif pixels >= 1920 * 1080 * 0.8:
+        min_kbps, cap_kbps = 2500, 10000
+    elif pixels >= 1280 * 720 * 0.8:
+        min_kbps, cap_kbps = 1200, 5500
+    else:
+        min_kbps, cap_kbps = 800, 2500
+
+    if src_bitrate_bps is not None and src_bitrate_bps > 0:
+        target_kbps = int(round((src_bitrate_bps / 1000.0) * 1.8))
+        clamped = max(min_kbps, min(cap_kbps, target_kbps))
+        return f"{clamped}k"
+    return f"{cap_kbps}k"
 
 
 def render(
@@ -370,6 +382,8 @@ def render(
     burn_subtitles: bool = True,
     box_backdrop: bool = False,
     prefer_hardware_encoder: bool = True,
+    video_bitrate: str | None = None,
+    source_bitrate_bps: int | None = None,
     output_filename: str = "final_dubbed.mp4",
 ) -> RenderResult:
     """Atom 08: Generate adaptive SRT/ASS subtitles and render final MP4 with A/V sync."""
@@ -384,6 +398,18 @@ def render(
         raise ValueError(f"Input media has no video stream for Atom 08 render: {vpath}")
     width, height = info.video.width, info.video.height
     vid_dur = info.video.duration_sec or info.duration_sec
+    src_bitrate_bps = (
+        source_bitrate_bps if source_bitrate_bps is not None else info.video.bitrate_bps
+    )
+    if src_bitrate_bps is None and vid_dur > 0 and info.file_size_bytes > 0:
+        est_total_bps = int((info.file_size_bytes * 8.0) / vid_dur)
+        audio_bps = info.audio.bitrate_bps if info.audio and info.audio.bitrate_bps else 128_000
+        src_bitrate_bps = max(200_000, est_total_bps - audio_bps)
+    target_vt_bitrate = (
+        video_bitrate.strip()
+        if video_bitrate and video_bitrate.strip()
+        else _adaptive_videotoolbox_bitrate(width, height, src_bitrate_bps=src_bitrate_bps)
+    )
 
     # Load aligned or translated subtitle document if supplied
     sub_doc: AlignedDoc | TranslatedDoc | None = None
@@ -439,7 +465,7 @@ def render(
                     "-c:v",
                     "h264_videotoolbox",
                     "-b:v",
-                    _adaptive_videotoolbox_bitrate(width, height),
+                    target_vt_bitrate,
                     "-allow_sw",
                     "1",
                     "-pix_fmt",

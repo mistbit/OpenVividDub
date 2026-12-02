@@ -974,6 +974,10 @@ def render_cmd(
         bool,
         typer.Option("--box-backdrop/--no-box-backdrop", help="Use dark translucent subtitle box."),
     ] = False,
+    bitrate: Annotated[
+        str | None,
+        typer.Option("--bitrate", help="Optional target video bitrate (e.g. 2500k, 6M)."),
+    ] = None,
     verify: Annotated[
         bool,
         typer.Option("--verify/--no-verify", help="Run Atom 08 A/V sync & ASS hygiene checks."),
@@ -991,6 +995,7 @@ def render_cmd(
         style=style,
         burn_subtitles=burn_subtitles,
         box_backdrop=box_backdrop,
+        video_bitrate=bitrate,
     )
     console.print(
         f"[green]Rendered[/green] {res.output_video_path} "
@@ -1125,8 +1130,26 @@ def run_pipeline_cmd(
         str,
         typer.Option("--erase-mode", help="Atom 07B erasure tier: fast | clean (ProPainter)."),
     ] = "fast",
+    glossary_file: Annotated[
+        Path | None,
+        typer.Option("--glossary", "-g", help="Optional JSON/YAML glossary mapping src->tgt."),
+    ] = None,
+    skip_separate: Annotated[
+        bool,
+        typer.Option("--skip-separate/--no-skip-separate", help="Bypass vocal/BGM separation."),
+    ] = False,
+    resume: Annotated[
+        bool,
+        typer.Option("--resume/--no-resume", help="Reuse completed stage artifacts in output_dir."),
+    ] = False,
+    bitrate: Annotated[
+        str | None,
+        typer.Option("--bitrate", help="Optional target render bitrate (e.g. 2500k, 6M)."),
+    ] = None,
 ) -> None:
     """Run the full 8-atom end-to-end video localization pipeline (`full`, `dub`, or `sub`)."""
+    import yaml
+
     sol = solution.lower()
     if sol not in {"full", "dub", "sub"}:
         raise typer.BadParameter("solution must be one of: full, dub, sub")
@@ -1137,6 +1160,23 @@ def run_pipeline_cmd(
     if emode not in {"fast", "clean"}:
         raise typer.BadParameter("erase-mode must be one of: fast, clean")
 
+    glossary: dict[str, str] | None = None
+    if glossary_file is not None and glossary_file.exists():
+        loaded = yaml.safe_load(glossary_file.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            glossary = {str(k): str(v) for k, v in loaded.items()}
+
+    def _cli_progress(ev: dict[str, object]) -> None:
+        ev_type = str(ev.get("type", ""))
+        stage = str(ev.get("stage", ""))
+        msg = str(ev.get("message", ""))
+        if ev_type == "stage_started":
+            console.print(f"[cyan]▶ [{stage}][/cyan] {msg}")
+        elif ev_type == "stage_cached":
+            console.print(f"[dim]↺ [{stage}][/dim] {msg}")
+        elif ev_type == "stage_completed":
+            console.print(f"[green]✓ [{stage}][/green] {msg}")
+
     sol_typed: SolutionMode = sol  # type: ignore[assignment]
     res = run_pipeline(
         source,
@@ -1145,18 +1185,74 @@ def run_pipeline_cmd(
         source_lang=source_lang,
         target_lang=target_lang,
         category=cat,  # type: ignore[arg-type]
+        glossary=glossary,
         diarize=diarize,
         bilingual=bilingual,
         box_backdrop=box_backdrop,
+        skip_separate=skip_separate,
+        resume=resume,
+        video_bitrate=bitrate,
         detect_provider=detect_provider,
         erase_provider=erase_provider,
         erase_mode=emode,  # type: ignore[arg-type]
+        progress_callback=_cli_progress,
     )
     console.print(
         f"[bold green]Pipeline complete ({res.solution})[/bold green] -> {res.final_video_path}\n"
         f"  Steps: {' -> '.join(res.steps_executed)}\n"
         f"  Elapsed: {res.total_elapsed_sec:.2f}s | Est. API Cost: ¥{res.estimated_cost_cny:.4f}"
     )
+
+
+@app.command("ui")
+def ui_cmd(
+    host: Annotated[
+        str,
+        typer.Option("--host", help="Bind host address (default 127.0.0.1)."),
+    ] = "127.0.0.1",
+    port: Annotated[
+        int,
+        typer.Option("--port", "-p", help="Bind port (default 8765)."),
+    ] = 8765,
+    work_dir: Annotated[
+        Path | None,
+        typer.Option("--work-dir", help="Workspace directory storing projects (default ./work)."),
+    ] = None,
+    open_browser: Annotated[
+        bool,
+        typer.Option("--open/--no-open", help="Automatically open the local Web UI in browser."),
+    ] = True,
+    dev: Annotated[
+        bool,
+        typer.Option("--dev", help="API-only mode for pairing with Vite dev server."),
+    ] = False,
+) -> None:
+    """Launch the local OpenVividDub Studio Web UI (FastAPI + React)."""
+    import threading
+    import webbrowser
+
+    try:
+        import uvicorn
+    except ImportError as exc:
+        console.print(
+            "[red]Missing UI dependencies.[/red] Install them with:\n"
+            "  [bold]uv sync --extra ui[/bold]"
+        )
+        raise typer.Exit(code=1) from exc
+
+    from open_vivid_dub.server.app import create_app
+
+    resolved_work = (work_dir or get_settings().work_dir).resolve()
+    resolved_work.mkdir(parents=True, exist_ok=True)
+    fastapi_app = create_app(work_dir=resolved_work, serve_static=not dev)
+    url = f"http://{host}:{port}"
+    console.print(
+        f"[bold green]OpenVividDub Studio[/bold green] listening at [link={url}]{url}[/link]\n"
+        f"  Workspace: {resolved_work}"
+    )
+    if open_browser and not dev:
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    uvicorn.run(fastapi_app, host=host, port=port, log_level="warning")
 
 
 @bench_app.command("list")

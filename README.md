@@ -11,6 +11,7 @@
 OpenVividDub is purpose-built for **Chinese → English (`zh → en`)** localization of `16:9` knowledge explainers and `9:16` vertical short dramas. It follows a strict engineering philosophy: **"build automated evaluation benchmarks first, validate every atomic stage independently, and compose turnkey pipelines freely."**
 
 - **8 Standalone Atomic Capabilities**: Each stage communicates via strict Pydantic schemas and can be invoked individually via CLI / Python SDK or chained into a one-command pipeline.
+- **Local-First Web Studio UI (`ovd ui`)**: A minimalist Apple/Google-inspired React + FastAPI workbench with project gallery, Bilibili/URL remote sniffing (`ovd fetch`), 9-stage pipeline progress, multi-track A/V preview (source / erased clean video / final render + original / vocals / BGM / dubbed mix), live WYSIWYG subtitle styling, per-segment editing & incremental single-line re-dubbing, and isolated serial subprocess execution to protect 16 GB unified memory.
 - **3 Turnkey End-to-End Solutions**: `full` (voice-cloned dubbing + hard-subtitle erasure + new subtitles), `dub` (voice-cloned dubbing & mastering only), and `sub` (hard-subtitle erasure + new English/bilingual subtitles while preserving original audio).
 - **Apple Silicon Local-First + Hot-Swappable Providers**: 7 of the 8 stages run 100% locally via MLX / FFmpeg with zero per-minute fees; only translation calls a low-cost OpenAI-compatible LLM API (measured at **~¥0.003 per 54s video**). Built-in `ProviderRegistry` enables one-line swaps to commercial TTS (MiniMax / Fish Audio) or cloud neural video inpainting.
 - **Automated 8-Dimensional Benchmark Suite**: Includes `L0` offline smoke & core ground-truth cases, `L1` 14-scenario stress suite, and `L2` 35+ hours of open Chinese audio/video pools — generating SI-SDR, CER, DER, GEMBA-MQM, cross-lingual SIM, LUFS, non-mask PSNR, VMAF, and `--baseline` regression diff reports in one command.
@@ -20,6 +21,7 @@ OpenVividDub is purpose-built for **Chinese → English (`zh → en`)** localiza
 ## Table of Contents
 
 - [Architecture & 8 Atomic Capabilities](#architecture--8-atomic-capabilities)
+- [Web Studio UI (`ovd ui`)](#web-studio-ui-ovd-ui)
 - [Requirements & Installation](#requirements--installation)
 - [Quickstart](#quickstart)
   - [Prepare a publishing package](#prepare-a-publishing-package)
@@ -68,6 +70,52 @@ flowchart LR
 | **`full`** *(default)* | `01 → 02 → 03 → 04 → 05 → 06 → 07A → 07B → 08` | Full video localization: voice-cloned dubbing + hard-subtitle removal + English or bilingual subtitles |
 | **`dub`** | `01 → 02 → 03 → 04 → 05 → 06 → 08` | Voice-cloned dubbing & mastered BGM mix only, keeping original video untouched |
 | **`sub`** | `01 → 02 → 03 → 04 → 07A → 07B → 08` | Keep original Chinese audio/BGM, erase Chinese hardsubs, and burn new English/bilingual subtitles |
+
+---
+
+## Web Studio UI (`ovd ui`)
+
+OpenVividDub ships a **local-first Web Studio UI** (`FastAPI` + `React 19` + `TypeScript` + `Tailwind CSS`) designed for human-in-the-loop review and surgical rework without re-running the entire pipeline:
+
+![OpenVividDub Studio Workbench](docs/assets/studio_workbench.png)
+
+<details>
+<summary>View Projects Gallery Screenshot</summary>
+
+![OpenVividDub Studio Projects Gallery](docs/assets/studio_home.png)
+
+</details>
+
+### Key UI Capabilities
+
+- **Zero-Copy Local Import & Remote Sniffing (`ovd fetch`)**: Pick local videos directly via macOS Finder without duplicating large files, or paste a Bilibili / video URL to inspect cover, auth state (`VIP` / `Logged In` / `Guest 480P`), multi-part list, quality, and codec before downloading.
+- **Pause-for-Review & Incremental Re-Dubbing**: Optionally auto-pause after `04 Translate`, edit transcripts/translations/glossary/speaker aliases, and trigger **single-segment or batch partial re-dubbing** (loads the local MLX TTS model once for only edited lines, then auto-remixes and re-renders while reusing the erased `07B` clean video).
+- **Multi-Track A/V Comparison & Live Subtitle Styling**: Switch video layers (`Source` / `Erased Clean` / `Final Render`), blind-compare synchronized audio stems (`Embedded` / `Source` / `Vocals` / `BGM` / `Dubbed Mix`), and preview font size, bottom margin, bilingual lines, and translucent backdrop box in real time before rendering.
+- **Memory-Safe Serial Worker Queue**: Heavy MLX / PyTorch stages execute one at a time in isolated short-lived worker subprocesses with live SSE progress/logs and instant cancellation, releasing unified memory cleanly on 16 GB Apple Silicon machines. Automatically discovers existing CLI output folders under `work/`.
+
+### Build & Launch Studio UI
+
+```bash
+# 1. Install backend UI dependencies (FastAPI + Uvicorn)
+uv sync --extra ui
+
+# 2. Build the frontend static bundle once (requires Node 20+ & pnpm)
+cd web && pnpm install && pnpm build && cd ..
+
+# 3. Launch Studio UI and open http://127.0.0.1:8765
+uv run ovd ui
+# (Or with external-drive cache isolation: ./ovd-run.sh ui)
+```
+
+For frontend hot-reload development:
+
+```bash
+# Terminal 1: FastAPI API-only mode on :8765
+uv run ovd ui --dev
+
+# Terminal 2: Vite HMR dev server on :5173 (proxies /api to :8765)
+cd web && pnpm dev
+```
 
 ---
 
@@ -127,6 +175,7 @@ uv sync --extra translate --extra erase --extra dev
 #   erase        — rapidocr-onnxruntime, opencv-python-headless
 #   erase-neural — torch, rapidocr-onnxruntime, opencv-python-headless (LaMa / ProPainter MPS)
 #   eval       — numpy, scipy, jiwer, pyloudnorm, httpx
+#   ui         — fastapi, uvicorn, python-multipart (Local Web Studio UI)
 #   dev        — pytest, ruff
 ```
 
@@ -189,6 +238,15 @@ uv run ovd run path/to/video.mp4 \
 uv run ovd run path/to/video.mp4 \
   --solution dub \
   --output work/demo_dub_only
+
+# 5. Resume interrupted run, skip separation for pure speech, enforce custom glossary & bitrate
+uv run ovd run path/to/video.mp4 \
+  --solution full \
+  --resume \
+  --skip-separate \
+  --glossary glossary.yaml \
+  --bitrate 2500k \
+  --output work/demo_resumed
 ```
 
 > `source` accepts both local video paths and public video URLs supported by `yt-dlp`. Intermediate stage outputs are saved in `output/01_ingest` … `output/08_render`, the final rendered video is written to `output/08_render/final_dubbed.mp4`, and execution metadata is persisted to `output/pipeline_result.json`.
@@ -499,17 +557,19 @@ OpenVividDub/
 │   ├── atoms/          # Standalone atomic stages (ingest, fetch, separate, transcribe, translate, dub, mix, erase, render, publish)
 │   ├── providers/      # Hot-swappable provider registries (FETCHER_REGISTRY, BS-RoFormer, Qwen3-ASR/TTS, OpenAI-Compat, Apple Vision/RapidOCR, LaMa/ProPainter MPS)
 │   ├── publishers/     # Platform publishing preflight checks (YouTube)
+│   ├── server/         # Local Web Studio FastAPI backend, HTTP Range media streamer & isolated worker queue
 │   ├── schemas/        # Strict Pydantic stage contracts & evaluation schemas
 │   ├── evals/          # 8-dimensional automated evaluators (SI-SDR, CER/DER, chrF/MQM, WER/SIM, LUFS, PSNR/VMAF)
 │   ├── bench/          # L0/L1/L2 dataset fetchers, OpenDataLab importers, runner & Markdown/Diff reporter
-│   ├── pipeline.py     # 3-solution end-to-end orchestrator (full / dub / sub)
+│   ├── pipeline.py     # 3-solution end-to-end orchestrator (full / dub / sub) with resume & progress events
 │   ├── media_tools.py  # ffmpeg-full / ffprobe & OVD_FFMPEG_BIN resolution
-│   └── cli.py          # Unified `ovd` CLI entrypoint
+│   └── cli.py          # Unified `ovd` CLI entrypoint (including `ovd ui`)
+├── web/                # Local-first Web Studio UI frontend (React 19 + TypeScript + Vite + Tailwind CSS)
 ├── benchmarks/cases/   # 17 declarative case configs & thresholds (case.yaml, zero large binaries)
-├── tests/              # Offline unit tests covering all atoms, remote fetchers, and evaluators
+├── tests/              # Offline unit tests covering all atoms, remote fetchers, server API, and evaluators
 ├── docs/
 │   ├── KNOWN_ISSUES.md # Transparent issue log, empirical measurements & upgrade roadmap
-│   └── assets/         # Benchmark dashboard charts (EN & ZH)
+│   └── assets/         # Benchmark dashboard charts (EN & ZH) & Studio UI screenshots
 ├── README.md           # English documentation (default)
 ├── README_ZH.md        # Simplified Chinese documentation (简体中文)
 ├── .env.example        # Environment variable template

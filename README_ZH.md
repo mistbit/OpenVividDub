@@ -11,6 +11,7 @@
 OpenVividDub 面向 **中文 → 英文（`zh → en`）** 知识科普（`16:9`）与竖屏短剧（`9:16`）出海场景设计，核心理念是 **“先建自动化评测基准，再逐个原子验证，最后按方案自由组装”**：
 
 - **8 大可独立运行的原子能力**：每个环节通过严格的 Pydantic Schema 契约解耦，既可单步 CLI / Python SDK 调用，也可一键串联成片。
+- **本地优先 Web Studio 界面（`ovd ui`）**：简约高级的 Apple / Google 风格 React + FastAPI 工作台，支持项目画廊、B 站/远程链接嗅探（`ovd fetch`）、9 步流水线进度条、音画多轨盲听对比（原片 / 去字底片 / 最终成片 + 原声 / 人声 / BGM / 混音配音）、所见即所得字幕排版预览、逐句校对与**单句/批量局部重配音**，并通过隔离单机串行子进程保护 16 GB 统一内存。
 - **3 套开箱即用的端到端方案**：`full`（配音 + 字幕全本地化）、`dub`（仅音色克隆配音）、`sub`（仅硬字幕擦除 + 新字幕压制）。
 - **Apple Silicon 本地优先 + 插件热插拔**：8 个步骤中 7 个默认纯本地 MLX / FFmpeg 运行（零按量付费），仅翻译步骤调用低成本 OpenAI 兼容 LLM API（实测 54 秒视频总 API 费用约 **¥0.003**）；同时预留 `ProviderRegistry`，支持无缝接入商业 TTS（MiniMax / Fish Audio）或云端神经擦除。
 - **全自动 8 维基准评测体系**：内置 `L0` 离线冒烟、`L1` 14 套多场景真值用例与 `L2` 35+ 小时开源中文数据池，一键跑出 SI-SDR、CER、DER、GEMBA-MQM、跨语种 SIM、LUFS、非字幕区 PSNR、VMAF 及 `--baseline` 回归 Diff 报告。
@@ -20,6 +21,7 @@ OpenVividDub 面向 **中文 → 英文（`zh → en`）** 知识科普（`16:9`
 ## 目录
 
 - [架构总览与 8 大原子能力](#架构总览与-8-大原子能力)
+- [Web Studio 界面工作台（`ovd ui`）](#web-studio-界面工作台ovd-ui)
 - [环境要求与构建安装](#环境要求与构建安装)
 - [快速上手（Quickstart）](#快速上手quickstart)
   - [生成平台发布包](#生成平台发布包)
@@ -68,6 +70,52 @@ flowchart LR
 | **`full`**（默认） | `01 → 02 → 03 → 04 → 05 → 06 → 07A → 07B → 08` | 视频全链路本地化：替换原声配音 + 擦除原硬字幕 + 压制新英文字幕（或双语字幕） |
 | **`dub`** | `01 → 02 → 03 → 04 → 05 → 06 → 08` | 仅做音色克隆配音与混音母带，保留原画面无字幕压制 |
 | **`sub`** | `01 → 02 → 03 → 04 → 07A → 07B → 08` | 保留原中文语音与 BGM，仅擦除中文硬字幕并压制英文/双语字幕 |
+
+---
+
+## Web Studio 界面工作台（`ovd ui`）
+
+OpenVividDub 内置**本地优先的 Web Studio 图形工作台**（`FastAPI` + `React 19` + `TypeScript` + `Tailwind CSS`，支持浅色 / 深色 / 跟随系统外观），专为人工审校与局部返工打造，改词重配无需整片重跑：
+
+![OpenVividDub Studio 精修工作台](docs/assets/studio_workbench.png)
+
+<details>
+<summary>展开查看项目画廊首页截图</summary>
+
+![OpenVividDub Studio 项目画廊首页](docs/assets/studio_home.png)
+
+</details>
+
+### 核心界面能力
+
+- **本机零拷贝导入 & 远程视频嗅探（`ovd fetch`）**：支持 macOS 原生 Finder 零拷贝选取大视频（不重复占用磁盘）或拖拽上传；粘贴 B 站 / 视频链接可实时嗅探封面、登录态（大会员 / 已登录 / 游客 480P）、分 P、画质与编码。
+- **关键节点暂停审校 & 局部增量重配音**：默认支持在 `04 翻译` 完成后自动暂停，逐句校对原文/译文、管理全局术语表与说话人备注名；修改任意 1 句或多句译文后可一键**仅重配已改句**（只加载一次本地 MLX 音色克隆模型），自动重混并复用 `07B` 已擦除洁净底片快速出片。
+- **多轨音画盲听对比 & 实时字幕排版预览**：视频预览区支持无缝切换画面源（`原片` / `去字底片` / `最终成片`）与同步监听音轨（`随画面` / `原声` / `人声` / `BGM` / `配音混音`），调整字号、边距、中英双语与半透明底框时实时所见即所得预览。
+- **16 GB 内存友好的单机串行调度队列**：重型 MLX / PyTorch 阶段在独立短生命周期子进程中串行执行，支持 SSE 实时进度/日志流与随时中止并彻底释放统一内存；自动发现并兼容 `work/` 下既有 CLI 产出项目。
+
+### 构建与启动 Studio UI
+
+```bash
+# 1. 安装后端 UI 依赖（FastAPI + Uvicorn）
+uv sync --extra ui
+
+# 2. 构建前端静态产物（首次运行需 Node 20+ 与 pnpm）
+cd web && pnpm install && pnpm build && cd ..
+
+# 3. 启动 Studio 界面并自动打开 http://127.0.0.1:8765
+uv run ovd ui
+# （外置磁盘隔离缓存模式：./ovd-run.sh ui）
+```
+
+前端热更新开发模式：
+
+```bash
+# 终端 1：启动 FastAPI 纯接口模式（端口 8765）
+uv run ovd ui --dev
+
+# 终端 2：启动 Vite 热更新开发服务（端口 5173，自动代理 /api）
+cd web && pnpm dev
+```
 
 ---
 
@@ -127,6 +175,7 @@ uv sync --extra translate --extra erase --extra dev
 #   erase        — rapidocr-onnxruntime, opencv-python-headless
 #   erase-neural — torch, rapidocr-onnxruntime, opencv-python-headless（LaMa / ProPainter MPS）
 #   eval       — numpy, scipy, jiwer, pyloudnorm, httpx
+#   ui         — fastapi, uvicorn, python-multipart（本地 Web Studio 界面）
 #   dev        — pytest, ruff
 ```
 
@@ -189,6 +238,15 @@ uv run ovd run path/to/video.mp4 \
 uv run ovd run path/to/video.mp4 \
   --solution dub \
   --output work/demo_dub_only
+
+# 5. 断点续跑 + 纯口播跳过分离 + 自定义术语表与目标码率
+uv run ovd run path/to/video.mp4 \
+  --solution full \
+  --resume \
+  --skip-separate \
+  --glossary glossary.yaml \
+  --bitrate 2500k \
+  --output work/demo_resumed
 ```
 
 > `source` 参数同时支持本地视频文件与 `yt-dlp` 支持的公开视频 URL。产物按阶段保存在 `output/01_ingest` … `output/08_render`，最终成片位于 `output/08_render/final_dubbed.mp4`，完整执行摘要写入 `output/pipeline_result.json`。
@@ -497,17 +555,19 @@ OpenVividDub/
 │   ├── atoms/          # 独立原子能力（ingest, fetch, separate, transcribe, translate, dub, mix, erase, render, publish）
 │   ├── providers/      # 可热插拔引擎注册表与实现（FETCHER_REGISTRY, BS-RoFormer, Qwen3-ASR/TTS, OpenAI-Compat, Apple Vision/RapidOCR, LaMa/ProPainter MPS）
 │   ├── publishers/     # 平台发布预检规则（YouTube）
+│   ├── server/         # 本地 Web Studio FastAPI 后端、HTTP Range 媒体流与隔离任务队列
 │   ├── schemas/        # 强类型 Pydantic 阶段契约与评测报告 Schema
 │   ├── evals/          # 8 维全自动评测模块（SI-SDR, CER/DER, chrF/MQM, WER/SIM, LUFS, PSNR/VMAF）
 │   ├── bench/          # L0/L1/L2 数据集拉取合成、OpenDataLab 导入、基准运行器与 Markdown/Diff 报告器
-│   ├── pipeline.py     # 三套端到端方案编排器（full / dub / sub）
+│   ├── pipeline.py     # 三套端到端方案编排器（full / dub / sub），支持断点续跑与进度回调
 │   ├── media_tools.py  # ffmpeg-full / ffprobe 能力探测与解析
-│   └── cli.py          # `ovd` 命令行入口
+│   └── cli.py          # `ovd` 命令行入口（含 `ovd ui`）
+├── web/                # 本地 Web Studio 前端源码（React 19 + TypeScript + Vite + Tailwind CSS）
 ├── benchmarks/cases/   # 17 套声明式用例配置与通过阈值（case.yaml，不含大文件）
-├── tests/              # 离线单元测试（覆盖全部原子能力、多平台视频嗅探下载与评测器）
+├── tests/              # 离线单元测试（覆盖全部原子能力、远程嗅探下载、Web 后端 API 与评测器）
 ├── docs/
 │   ├── KNOWN_ISSUES.md # 已知问题、实测数据与商业升级路线图
-│   └── assets/         # 实测基准可视化看板图（中/英双版）
+│   └── assets/         # 实测基准可视化看板图（中/英双版）与 Studio UI 界面截图
 ├── README.md           # 英文主文档（默认）
 ├── README_ZH.md        # 简体中文文档
 ├── .env.example        # 环境变量配置模板

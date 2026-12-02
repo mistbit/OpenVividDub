@@ -59,6 +59,11 @@ eval = [
     "jiwer>=3.0.4",
     "pyloudnorm>=0.1.1",
 ]
+ui = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "python-multipart>=0.0.12",
+]
 
 [project.scripts]
 ovd = "open_vivid_dub.cli:app"
