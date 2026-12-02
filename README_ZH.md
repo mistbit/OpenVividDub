@@ -22,6 +22,7 @@ OpenVividDub 面向 **中文 → 英文（`zh → en`）** 知识科普（`16:9`
 - [架构总览与 8 大原子能力](#架构总览与-8-大原子能力)
 - [环境要求与构建安装](#环境要求与构建安装)
 - [快速上手（Quickstart）](#快速上手quickstart)
+  - [生成平台发布包](#生成平台发布包)
 - [基准测试集体系（Benchmark Suite）](#基准测试集体系benchmark-suite)
 - [完整复现指南（Reproducing Benchmarks）](#完整复现指南reproducing-benchmarks)
 - [实测基准结果（Apple M2 16GB）](#实测基准结果apple-m2-16gb)
@@ -260,7 +261,20 @@ uv run ovd prepare-publish --platform youtube \
   --output work/publish/youtube-en
 ```
 
-已有成片可用 `--video final.mp4` 替代 `--pipeline-result`。包含 SRT 时要显式填写 `--subtitle-language`；可用 `--subtitle captions.srt` 补充或替换原字幕。封面是可选项。新目录包含原样复制的成片、所提供的 SRT 与封面、`title.txt`、`description.txt`，以及使用相对路径的 `publish_manifest.json`。阻塞错误不产出发布包；编码建议和未填写的人工确认项不阻止打包。发布前仍需在 YouTube Studio 确认版权、儿童受众和 AI 披露设置。
+如果已经有成片，且暂不需要字幕或封面，也可以直接打包：
+
+```bash
+uv run ovd prepare-publish --platform youtube --video final.mp4 \
+  --metadata publish.json --output work/publish/youtube-en
+```
+
+- `--video` 和 `--pipeline-result` 二选一。后者会自动带上流水线清单里的 SRT；可以用 `--subtitle captions.srt` 补充或覆盖。包含 SRT 时必须填写 `--subtitle-language`，它可以和成片音轨的 `video_language` 不同。
+- `--thumbnail` 可省略。YouTube 常规长视频建议使用 16:9 的 JPEG 或 PNG 封面，宽度至少 640 像素。
+- 输出目录必须尚不存在。目录内有原样复制的成片、所提供的 SRT 和封面、`title.txt`、`description.txt` 及 `publish_manifest.json`。清单路径是相对路径，整个目录可以移动或交接。
+
+预检结果分三级：`ERROR` 阻止打包（如字幕时间越界），`WARNING` 提示优化建议（如视频非 H.264），`REVIEW` 提醒哪些事项仍需人工决定。示例 `publish.json` 中的确认项可保留 `null`（未确认），或在检查后填写 `true` / `false`；明确填写 `rights_confirmed: false` 会阻止打包。
+
+到 YouTube Studio 手动上传包里的成片，复制标题和简介，再按需添加字幕与封面。建议先设为**私密**，预览成片并查看平台版权检查结果，确认儿童受众和 AI 披露设置后再公开。
 
 ### 方式 C：Python SDK 调用
 

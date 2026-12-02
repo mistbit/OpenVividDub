@@ -22,6 +22,7 @@ OpenVividDub is purpose-built for **Chinese → English (`zh → en`)** localiza
 - [Architecture & 8 Atomic Capabilities](#architecture--8-atomic-capabilities)
 - [Requirements & Installation](#requirements--installation)
 - [Quickstart](#quickstart)
+  - [Prepare a publishing package](#prepare-a-publishing-package)
 - [Benchmark Suite](#benchmark-suite)
 - [Reproducing Benchmarks](#reproducing-benchmarks)
 - [Measured Benchmark Results](#measured-benchmark-results)
@@ -260,7 +261,20 @@ uv run ovd prepare-publish --platform youtube \
   --output work/publish/youtube-en
 ```
 
-Use `--video final.mp4` instead of `--pipeline-result` for an existing export. Set `--subtitle-language` whenever an SRT is included; add `--subtitle captions.srt` to supply or replace it. A thumbnail is optional. The new directory contains the unchanged video, any supplied SRT and thumbnail, `title.txt`, `description.txt`, and a portable `publish_manifest.json` listing assets and check results. Blocking errors prevent a package from being written; encoding recommendations and unset review decisions do not. Confirm rights, audience, and AI disclosure before publishing, then upload the material in YouTube Studio.
+If you already have an exported video and don't need to include a subtitle or thumbnail, use:
+
+```bash
+uv run ovd prepare-publish --platform youtube --video final.mp4 \
+  --metadata publish.json --output work/publish/youtube-en
+```
+
+- `--video` and `--pipeline-result` are mutually exclusive. If a pipeline result already lists an SRT, it is picked up automatically. Use `--subtitle captions.srt` to supply or replace it, and set `--subtitle-language` whenever an SRT is included. Keep that language separate from `video_language`, which describes the audio.
+- `--thumbnail` is optional. For long-form YouTube videos, use a JPEG or PNG, ideally 16:9 and at least 640 pixels wide.
+- The output directory must not already exist. It contains the unchanged video, any supplied SRT and thumbnail, `title.txt`, `description.txt`, and `publish_manifest.json`. The manifest uses relative paths so the entire directory can be moved or shared.
+
+Preflight has three severities: `ERROR` blocks packaging (for example, an invalid subtitle time range), `WARNING` flags a recommendation (for example, a non-H.264 video), and `REVIEW` marks a decision the command cannot make for you. For the review fields in `publish.json`, use `null` for undecided, or fill in `true`/`false` after review; `rights_confirmed: false` blocks packaging.
+
+In YouTube Studio, upload the copied video and add the title, description, and any supplied caption and thumbnail. Start with **Private** so you can preview the video, review the Studio copyright checks, and confirm audience and AI disclosure settings before making it public.
 
 ### Option C: Python SDK
 
