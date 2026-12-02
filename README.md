@@ -102,9 +102,15 @@ uv sync --extra ui
 # 2. Build the frontend static bundle once (requires Node 20+ & pnpm)
 cd web && pnpm install && pnpm build && cd ..
 
-# 3. Launch Studio UI and open http://127.0.0.1:8765
+# 3. Manage the background service with the built-in launcher script (recommended)
+./ovd-ui.sh start --open   # start in background, wait for health check, and open browser
+./ovd-ui.sh status         # check PID, health, URL, and log path
+./ovd-ui.sh restart        # gracefully restart (pass --build to rebuild web/dist first)
+./ovd-ui.sh stop           # gracefully stop the service
+./ovd-ui.sh logs -f        # stream live logs
+
+# Or run directly in the foreground:
 uv run ovd ui
-# (Or with external-drive cache isolation: ./ovd-run.sh ui)
 ```
 
 For frontend hot-reload development:
@@ -565,6 +571,7 @@ OpenVividDub/
 │   ├── media_tools.py  # ffmpeg-full / ffprobe & OVD_FFMPEG_BIN resolution
 │   └── cli.py          # Unified `ovd` CLI entrypoint (including `ovd ui`)
 ├── web/                # Local-first Web Studio UI frontend (React 19 + TypeScript + Vite + Tailwind CSS)
+├── ovd-ui.sh           # Background Studio UI launcher script (start / stop / restart / status / logs)
 ├── benchmarks/cases/   # 17 declarative case configs & thresholds (case.yaml, zero large binaries)
 ├── tests/              # Offline unit tests covering all atoms, remote fetchers, server API, and evaluators
 ├── docs/

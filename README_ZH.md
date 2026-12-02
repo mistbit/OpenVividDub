@@ -102,9 +102,15 @@ uv sync --extra ui
 # 2. 构建前端静态产物（首次运行需 Node 20+ 与 pnpm）
 cd web && pnpm install && pnpm build && cd ..
 
-# 3. 启动 Studio 界面并自动打开 http://127.0.0.1:8765
+# 3. 使用内置后台服务脚本管理启停（推荐）
+./ovd-ui.sh start --open   # 后台启动、健康检查就绪后自动打开浏览器
+./ovd-ui.sh status         # 查看运行状态、PID、访问地址与日志路径
+./ovd-ui.sh restart        # 优雅重启（加 --build 可顺带重新构建前端）
+./ovd-ui.sh stop           # 优雅停止服务
+./ovd-ui.sh logs -f        # 实时查看服务日志
+
+# 或直接在前台运行：
 uv run ovd ui
-# （外置磁盘隔离缓存模式：./ovd-run.sh ui）
 ```
 
 前端热更新开发模式：
@@ -563,6 +569,7 @@ OpenVividDub/
 │   ├── media_tools.py  # ffmpeg-full / ffprobe 能力探测与解析
 │   └── cli.py          # `ovd` 命令行入口（含 `ovd ui`）
 ├── web/                # 本地 Web Studio 前端源码（React 19 + TypeScript + Vite + Tailwind CSS）
+├── ovd-ui.sh           # Studio Web 服务启停管理脚本（start / stop / restart / status / logs）
 ├── benchmarks/cases/   # 17 套声明式用例配置与通过阈值（case.yaml，不含大文件）
 ├── tests/              # 离线单元测试（覆盖全部原子能力、远程嗅探下载、Web 后端 API 与评测器）
 ├── docs/
