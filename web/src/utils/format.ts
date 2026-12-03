@@ -1,4 +1,4 @@
-import type { ContentCategory, JobKind, SolutionMode } from "../api/types";
+import type { ContentCategory, JobKind, SolutionMode, StageId } from "../api/types";
 
 export function formatTimecode(sec: number): string {
   const s = Math.max(0, sec);
@@ -50,6 +50,35 @@ export function categoryLabel(cat: ContentCategory): string {
     drama: "竖屏短剧",
     mixed: "综合",
   }[cat];
+}
+
+export function formatDateTime(iso: string): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return "";
+  const d = new Date(ts);
+  const y = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  const h = String(d.getHours()).padStart(2, "0");
+  const mi = String(d.getMinutes()).padStart(2, "0");
+  return `${y}-${mo}-${day} ${h}:${mi}`;
+}
+
+const STAGE_LABELS: Record<StageId, string> = {
+  "01_ingest": "视频解析",
+  "02_separate": "音轨分离",
+  "03_transcribe": "语音转写",
+  "04_translate": "剧本翻译",
+  "05_dub": "克隆配音",
+  "06_mix": "混音对齐",
+  "07a_detect_subs": "字幕检测",
+  "07b_erase": "字幕擦除",
+  "08_render": "成片压制",
+};
+
+export function stageLabel(stage: string | null | undefined): string {
+  if (!stage) return "准备中";
+  return STAGE_LABELS[stage as StageId] ?? stage;
 }
 
 export function jobKindLabel(kind: JobKind): string {

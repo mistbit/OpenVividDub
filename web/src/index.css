@@ -100,6 +100,56 @@
   transform: translateY(-1px);
 }
 
+.apple-list-row {
+  transition: background-color 140ms ease;
+}
+
+.apple-list-row:hover {
+  background-color: var(--bg-hover);
+}
+
+.apple-list-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.apple-icon-btn {
+  color: var(--text-tertiary);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.apple-icon-btn:hover:not(:disabled) {
+  background-color: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.apple-icon-btn-danger {
+  color: var(--text-tertiary);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.apple-icon-btn-danger:hover:not(:disabled) {
+  background-color: var(--danger-soft);
+  color: var(--danger);
+}
+
+.apple-page-btn {
+  color: var(--text-secondary);
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.apple-page-btn:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
 .apple-input {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
