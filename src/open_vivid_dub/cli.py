@@ -54,7 +54,7 @@ from open_vivid_dub.providers.fetchers import FETCHER_REGISTRY
 from open_vivid_dub.providers.separators import SEPARATOR_REGISTRY
 from open_vivid_dub.providers.transcribers import TRANSCRIBER_REGISTRY
 from open_vivid_dub.providers.translators import TRANSLATOR_REGISTRY
-from open_vivid_dub.schemas import CheckStatus, PublishMetadata
+from open_vivid_dub.schemas import CheckStatus, PublishMetadata, SubtitleMaskDoc
 
 app = typer.Typer(
     name="ovd",
@@ -825,6 +825,24 @@ def detect_subs_cmd(
         float,
         typer.Option("--sample-fps", help="Sampling FPS for OCR scanning (default 1.0)."),
     ] = 1.0,
+    subs: Annotated[
+        bool,
+        typer.Option("--subs/--no-subs", help="Scan for hardcoded subtitles (default enabled)."),
+    ] = True,
+    watermark: Annotated[
+        bool,
+        typer.Option(
+            "--watermark/--no-watermark",
+            help="Detect Bilibili official corner watermark (default disabled).",
+        ),
+    ] = False,
+    watermark_box: Annotated[
+        str | None,
+        typer.Option(
+            "--watermark-box",
+            help="Optional manual watermark box 'x1,y1,x2,y2' (pixels or 0..1 normalized).",
+        ),
+    ] = None,
     gt_masks: Annotated[
         Path | None,
         typer.Option("--gt-masks", help="Optional ground-truth subtitle_masks.json for F1/IoU."),
@@ -834,12 +852,23 @@ def detect_subs_cmd(
         typer.Option("--verify/--no-verify", help="Run Atom 07A detection verification."),
     ] = True,
 ) -> None:
-    """Atom 07A: Detect hardcoded subtitles and separate them from titles and corner logos."""
-    doc = run_detect_subs(video_path, output_dir, provider=provider, sample_fps=sample_fps)
+    """Atom 07A: Detect hardcoded subtitles and/or Bilibili official corner watermarks."""
+    doc = run_detect_subs(
+        video_path,
+        output_dir,
+        provider=provider,
+        sample_fps=sample_fps,
+        detect_subtitles=subs,
+        detect_watermark=watermark or bool(watermark_box),
+        watermark_box=watermark_box,
+    )
     sub_cnt = sum(1 for e in doc.events if e.category == "subtitle")
-    dist_cnt = len(doc.events) - sub_cnt
+    wm_cnt = sum(1 for e in doc.events if e.category == "watermark")
+    dist_cnt = len(doc.events) - sub_cnt - wm_cnt
+    wm_str = f" + {wm_cnt} watermark" if doc.watermark_checked else ""
     console.print(
-        f"[green]Detected[/green] {sub_cnt} subtitle events + {dist_cnt} protected distractors "
+        f"[green]Detected[/green] {sub_cnt} subtitle events{wm_str} "
+        f"+ {dist_cnt} protected distractors "
         f"-> {output_dir / 'subtitle_masks.json'} ({doc.provider}, {doc.elapsed_sec}s)"
     )
 
@@ -897,6 +926,37 @@ def erase_cmd(
         str,
         typer.Option("--mode", help="Erasure quality tier: fast (default) | clean (ProPainter)."),
     ] = "fast",
+    subs: Annotated[
+        bool,
+        typer.Option(
+            "--subs/--no-subs",
+            help="Detect & erase hardcoded subtitles when --masks is omitted (default enabled).",
+        ),
+    ] = True,
+    watermark: Annotated[
+        bool,
+        typer.Option(
+            "--watermark/--no-watermark",
+            help="Detect & erase Bilibili official corner watermark (default disabled).",
+        ),
+    ] = False,
+    watermark_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--watermark-provider",
+            help=(
+                "Optional dedicated eraser for watermarks "
+                f"({', '.join(SUB_ERASER_REGISTRY.list_names())}; default follows --mode)."
+            ),
+        ),
+    ] = None,
+    watermark_box: Annotated[
+        str | None,
+        typer.Option(
+            "--watermark-box",
+            help="Optional manual watermark box 'x1,y1,x2,y2' (pixels or 0..1 normalized).",
+        ),
+    ] = None,
     gt_clean_video: Annotated[
         Path | None,
         typer.Option("--gt-clean-video", help="Optional clean_video.mp4 for VMAF & PSNR eval."),
@@ -910,19 +970,49 @@ def erase_cmd(
         typer.Option("--verify/--no-verify", help="Run Atom 07B erasure verification."),
     ] = True,
 ) -> None:
-    """Atom 07B: Erase hardcoded subtitle regions while keeping titles, logos & background safe."""
+    """Atom 07B: Erase hardcoded subtitle and/or Bilibili official watermark regions."""
     m = mode.lower()
     if m not in {"fast", "clean"}:
         raise typer.BadParameter("mode must be one of: fast, clean")
-    mask_doc = (
-        masks_json
-        if masks_json is not None
-        else run_detect_subs(video_path, output_dir, provider=detect_provider)
+    do_wm = watermark or bool(watermark_box)
+    if masks_json is not None:
+        mask_doc: Path | SubtitleMaskDoc = masks_json
+        if do_wm:
+            from open_vivid_dub.providers.watermark import detect_watermarks_for_video
+
+            loaded_doc = SubtitleMaskDoc.model_validate_json(masks_json.read_text(encoding="utf-8"))
+            wm_events = detect_watermarks_for_video(
+                video_path, output_dir, watermark_box=watermark_box
+            )
+            non_wm = [e for e in loaded_doc.events if e.category != "watermark"]
+            mask_doc = loaded_doc.model_copy(
+                update={"watermark_checked": True, "events": non_wm + wm_events}
+            )
+    else:
+        mask_doc = run_detect_subs(
+            video_path,
+            output_dir,
+            provider=detect_provider,
+            detect_subtitles=subs,
+            detect_watermark=do_wm,
+            watermark_box=watermark_box,
+        )
+    res = run_erase(
+        video_path,
+        mask_doc,
+        output_dir,
+        provider=provider,
+        mode=m,  # type: ignore[arg-type]
+        watermark_provider=watermark_provider,
     )
-    res = run_erase(video_path, mask_doc, output_dir, provider=provider, mode=m)  # type: ignore[arg-type]
+    wm_note = (
+        f", watermarks={res.erased_watermarks} via {res.watermark_provider}"
+        if res.erased_watermarks > 0
+        else ""
+    )
     console.print(
         f"[green]Erased[/green] {res.input_video_path} -> {res.clean_video_path} "
-        f"({res.provider}:{res.mode}, {res.elapsed_sec}s)"
+        f"({res.provider}:{res.mode}{wm_note}, {res.elapsed_sec}s)"
     )
 
     if verify:
@@ -1125,6 +1215,30 @@ def run_pipeline_cmd(
             help="Override original hard-subtitle erasure (default: auto by solution).",
         ),
     ] = None,
+    erase_watermark: Annotated[
+        bool,
+        typer.Option(
+            "--erase-watermark/--no-erase-watermark",
+            help="Precisely detect & erase Bilibili official corner watermark (default disabled).",
+        ),
+    ] = False,
+    watermark_provider: Annotated[
+        str | None,
+        typer.Option(
+            "--watermark-provider",
+            help=(
+                "Optional dedicated eraser for Bilibili watermarks "
+                f"({', '.join(SUB_ERASER_REGISTRY.list_names())}; default follows --erase-mode)."
+            ),
+        ),
+    ] = None,
+    watermark_box: Annotated[
+        str | None,
+        typer.Option(
+            "--watermark-box",
+            help="Optional manual watermark box 'x1,y1,x2,y2' (pixels or 0..1 normalized).",
+        ),
+    ] = None,
     diarize: Annotated[
         bool,
         typer.Option("--diarize/--no-diarize", help="Enable multi-speaker diarization."),
@@ -1208,6 +1322,9 @@ def run_pipeline_cmd(
         box_backdrop=box_backdrop,
         burn_subtitles=burn_subtitles,
         erase_hardsubs=erase_hardsubs,
+        erase_watermark=erase_watermark or bool(watermark_box),
+        watermark_provider=watermark_provider,
+        watermark_box=watermark_box,
         skip_separate=skip_separate,
         resume=resume,
         video_bitrate=bitrate,

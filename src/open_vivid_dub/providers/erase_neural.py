@@ -76,6 +76,38 @@ def is_same_shot(frame_a: np.ndarray, frame_b: np.ndarray, mad_thresh: float = 3
     return float(np.mean(np.abs(sa.astype(np.float32) - sb.astype(np.float32)))) < mad_thresh
 
 
+def load_event_mask_override(
+    ev: SubtitleMaskEvent,
+    width: int,
+    height: int,
+) -> np.ndarray | None:
+    """Load an explicit precomputed binary stroke mask PNG attached to `ev`, if present."""
+    if not ev.mask_image_path:
+        return None
+    p = Path(ev.mask_image_path)
+    if not p.is_file():
+        return None
+    raw = cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
+    if raw is None or raw.size == 0:
+        return None
+    bin_m = (raw > 127).astype(np.uint8) * 255
+    if bin_m.shape == (height, width):
+        return bin_m
+
+    full = np.zeros((height, width), dtype=np.uint8)
+    x1 = max(0, min(width - 1, ev.bbox.x1))
+    y1 = max(0, min(height - 1, ev.bbox.y1))
+    x2 = max(x1 + 1, min(width, ev.bbox.x2))
+    y2 = max(y1 + 1, min(height, ev.bbox.y2))
+    tw, th = x2 - x1, y2 - y1
+    if bin_m.shape != (th, tw):
+        bin_m = (cv2.resize(bin_m, (tw, th), interpolation=cv2.INTER_NEAREST) > 127).astype(
+            np.uint8
+        ) * 255
+    full[y1:y2, x1:x2] = bin_m
+    return full
+
+
 def build_event_mask(
     ev: SubtitleMaskEvent,
     width: int,
@@ -83,7 +115,25 @@ def build_event_mask(
     *,
     pad: int = 3,
 ) -> tuple[np.ndarray, tuple[int, int, int, int]]:
-    """Construct tight uint8 binary mask (0/255) using per-line `line_bboxes` when available."""
+    """Construct tight uint8 binary mask (0/255) from explicit PNG mask or box coordinates."""
+    explicit = load_event_mask_override(ev, width, height)
+    if explicit is not None:
+        ys, xs = np.where(explicit > 127)
+        if len(xs) > 0:
+            box = (
+                int(xs.min()),
+                int(ys.min()),
+                max(int(xs.min()) + 1, int(xs.max()) + 1),
+                max(int(ys.min()) + 1, int(ys.max()) + 1),
+            )
+            return explicit, box
+        return explicit, (
+            max(0, ev.bbox.x1),
+            max(0, ev.bbox.y1),
+            min(width, max(ev.bbox.x1 + 1, ev.bbox.x2)),
+            min(height, max(ev.bbox.y1 + 1, ev.bbox.y2)),
+        )
+
     boxes: list[BBox] = ev.line_bboxes if ev.line_bboxes else [ev.bbox]
     x1 = max(0, min(b.x1 for b in boxes) - pad)
     y1 = max(0, min(b.y1 for b in boxes) - pad)
@@ -95,6 +145,20 @@ def build_event_mask(
         bx2, by2 = min(width, b.x2 + pad), min(height, b.y2 + pad)
         mask[by1:by2, bx1:bx2] = 255
     return mask, (x1, y1, max(x1 + 1, x2), max(y1 + 1, y2))
+
+
+def _boxes_overlap(
+    a: tuple[int, int, int, int],
+    b: tuple[int, int, int, int],
+    margin: int = 20,
+) -> bool:
+    """Return True if two pixel boxes intersect (with `margin` px halo for static border rings)."""
+    return (
+        a[0] - margin < b[2]
+        and b[0] - margin < a[2]
+        and a[1] - margin < b[3]
+        and b[1] - margin < a[3]
+    )
 
 
 def refine_stroke_mask_if_transparent(
@@ -323,6 +387,8 @@ class _StreamingEventState:
     roi_box_mask: np.ndarray
     ctx_before_start: int
     ctx_after_end: int
+    has_explicit_mask: bool = False
+    conflict_ranges: list[tuple[int, int]] = field(default_factory=list)
     next_f: int = 0
     captured_before: bool = False
     clean_before_rois: list[np.ndarray] = field(default_factory=list)
@@ -332,6 +398,9 @@ class _StreamingEventState:
 
     def __post_init__(self) -> None:
         self.next_f = self.sf
+
+    def is_frame_conflicting(self, frame_idx: int) -> bool:
+        return any(s <= frame_idx <= e for s, e in self.conflict_ranges)
 
 
 class _StreamingROISubEraser(BaseSubEraser):
@@ -379,6 +448,7 @@ class _StreamingROISubEraser(BaseSubEraser):
         output_dir: Path,
         *,
         mode: Literal["fast", "clean"] = "fast",
+        watermark_eraser: _StreamingROISubEraser | None = None,
     ) -> EraseResult:
         t0 = time.perf_counter()
         vpath = video_path.resolve()
@@ -397,26 +467,30 @@ class _StreamingROISubEraser(BaseSubEraser):
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         cap.release()
 
-        sub_events = sorted(
-            (e for e in mask_doc.events if e.category == "subtitle"),
+        target_events = sorted(
+            (e for e in mask_doc.events if e.category in {"subtitle", "watermark"}),
             key=lambda e: (e.start_frame, e.end_frame),
         )
-        if sub_events:
-            self._prepare_model()
+        sub_count = sum(1 for e in target_events if e.category == "subtitle")
+        wm_count = sum(1 for e in target_events if e.category == "watermark")
 
-        active_frames: set[int] = set()
+        if sub_count > 0 or (wm_count > 0 and watermark_eraser is None):
+            self._prepare_model()
+        if wm_count > 0 and watermark_eraser is not None:
+            watermark_eraser._prepare_model()
+
         states: list[_StreamingEventState] = []
         max_f_idx = max(0, total_frames - 1) if total_frames > 0 else 10**9
-        for ev in sub_events:
-            sf = max(0, ev.start_frame - self.frame_margin)
-            ef = min(max_f_idx, ev.end_frame + self.frame_margin)
+        for ev in target_events:
+            margin = 0 if ev.category == "watermark" else self.frame_margin
+            sf = max(0, ev.start_frame - margin)
+            ef = min(max_f_idx, ev.end_frame + margin)
             if ef < sf:
                 continue
-            for f in range(sf, ef + 1):
-                active_frames.add(f)
             full_mask, box = build_event_mask(ev, width, height, pad=self.extra_pad_px)
             roi = compute_event_roi(box, width, height)
             rx1, ry1, rx2, ry2 = roi
+            has_explicit = bool(ev.mask_image_path and Path(ev.mask_image_path).is_file())
             states.append(
                 _StreamingEventState(
                     ev=ev,
@@ -427,8 +501,16 @@ class _StreamingROISubEraser(BaseSubEraser):
                     roi_box_mask=full_mask[ry1:ry2, rx1:rx2].copy(),
                     ctx_before_start=max(0, sf - self.ctx_clean_frames - 2),
                     ctx_after_end=min(max_f_idx, ef + self.ctx_clean_frames + 2),
+                    has_explicit_mask=has_explicit,
                 )
             )
+
+        # Compute per-state spatial conflict frame ranges so a top-right watermark never blocks
+        # static clean background borrowing for bottom subtitles.
+        for st in states:
+            st.conflict_ranges = [
+                (other.sf, other.ef) for other in states if _boxes_overlap(st.box, other.box)
+            ]
 
         ffmpeg = resolve_ffmpeg()
         dec_cmd = [
@@ -512,7 +594,7 @@ class _StreamingROISubEraser(BaseSubEraser):
                 for cf in range(st.ef + 1, st.ctx_after_end + 1):
                     if (
                         cf in buf
-                        and cf not in active_frames
+                        and not st.is_frame_conflicting(cf)
                         and is_same_shot(buf[cf], last_ev_frame)
                     ):
                         if clean_after_full is None:
@@ -525,8 +607,13 @@ class _StreamingROISubEraser(BaseSubEraser):
 
             # Build/reuse refined stroke-vs-box mask for this event
             if st.eff_roi_mask is None:
-                sample_rois = [buf[f][ry1:ry2, rx1:rx2] for f in fids]
-                st.eff_roi_mask = refine_stroke_mask_if_transparent(sample_rois, st.roi_box_mask)
+                if st.has_explicit_mask or st.ev.category == "watermark":
+                    st.eff_roi_mask = st.roi_box_mask
+                else:
+                    sample_rois = [buf[f][ry1:ry2, rx1:rx2] for f in fids]
+                    st.eff_roi_mask = refine_stroke_mask_if_transparent(
+                        sample_rois, st.roi_box_mask
+                    )
             eff_mask = st.eff_roi_mask
             soft_m = _soft_mask_alpha(eff_mask)
 
@@ -566,6 +653,12 @@ class _StreamingROISubEraser(BaseSubEraser):
                     else:
                         runs.append([f])
 
+                active_eraser = (
+                    watermark_eraser
+                    if (st.ev.category == "watermark" and watermark_eraser is not None)
+                    else self
+                )
+
                 for run in runs:
                     r_start, r_end = run[0], run[-1]
                     if r_start == st.sf:
@@ -576,7 +669,7 @@ class _StreamingROISubEraser(BaseSubEraser):
                             r_start - 1, max(-1, r_start - self.ctx_clean_frames - 1), -1
                         ):
                             is_clean_prev = (
-                                (cf < st.sf and cf not in active_frames)
+                                (cf < st.sf and not st.is_frame_conflicting(cf))
                                 or (st.sf <= cf < st.next_f)
                                 or (cf in borrowed_in_slice)
                             )
@@ -596,7 +689,7 @@ class _StreamingROISubEraser(BaseSubEraser):
                     else:
                         for cf in range(r_end + 1, r_end + self.ctx_clean_frames + 1):
                             is_clean_next = cf in borrowed_in_slice or (
-                                final_slice and cf > st.ef and cf not in active_frames
+                                final_slice and cf > st.ef and not st.is_frame_conflicting(cf)
                             )
                             if cf in buf and is_clean_next and is_same_shot(buf[cf], buf[r_end]):
                                 run_after_rois.append(buf[cf][ry1:ry2, rx1:rx2].copy())
@@ -604,7 +697,7 @@ class _StreamingROISubEraser(BaseSubEraser):
                                 break
 
                     roi_seq = [buf[f][ry1:ry2, rx1:rx2].copy() for f in run]
-                    preds = self._inpaint_roi_sequence(
+                    preds = active_eraser._inpaint_roi_sequence(
                         roi_seq,
                         eff_mask,
                         clean_before_rois=run_before_rois,
@@ -667,7 +760,7 @@ class _StreamingROISubEraser(BaseSubEraser):
                         for cf in range(st.sf - 1, st.ctx_before_start - 1, -1):
                             if (
                                 cf in buf
-                                and cf not in active_frames
+                                and not st.is_frame_conflicting(cf)
                                 and is_same_shot(buf[cf], start_frame)
                             ):
                                 if before_full is None:
@@ -686,10 +779,15 @@ class _StreamingROISubEraser(BaseSubEraser):
                 for st in list(pending):
                     if st.done:
                         continue
+                    st_max_chunk = (
+                        watermark_eraser.max_chunk_frames
+                        if (st.ev.category == "watermark" and watermark_eraser is not None)
+                        else self.max_chunk_frames
+                    )
                     if fidx >= st.ctx_after_end:
                         process_event_slice(st, st.ef, final_slice=True)
-                    elif fidx >= st.next_f + self.max_chunk_frames - 1 and st.ef > fidx:
-                        # Process bounded chunk early to keep RAM < 1 GB on very long subtitles
+                    elif fidx >= st.next_f + st_max_chunk - 1 and st.ef > fidx:
+                        # Process bounded chunk early to keep RAM < 1 GB on very long events
                         process_event_slice(st, fidx, final_slice=False)
 
                 pending = [st for st in pending if not st.done]
@@ -708,6 +806,8 @@ class _StreamingROISubEraser(BaseSubEraser):
                 next_write_f += 1
         finally:
             self._release_device_cache()
+            if watermark_eraser is not None:
+                watermark_eraser._release_device_cache()
             dec_proc.stdout.close()
             dec_proc.wait()
             enc_proc.stdin.close()
@@ -719,9 +819,16 @@ class _StreamingROISubEraser(BaseSubEraser):
                     f"{stderr_bytes.decode()[:400]}"
                 )
 
+        wm_prov_name = (
+            (watermark_eraser.name if watermark_eraser is not None else self.name)
+            if wm_count > 0
+            else None
+        )
         res = EraseResult(
             provider=self.name,
             mode=mode,
+            watermark_provider=wm_prov_name,
+            erased_watermarks=wm_count,
             input_video_path=str(vpath),
             mask_doc_path=str(mask_path),
             clean_video_path=str(out_video),
@@ -810,18 +917,40 @@ class LaMaMPSSubEraser(_StreamingROISubEraser):
 
         model, dev = self._ensure_model()
         oh, ow = roi_frames[0].shape[:2]
-        sh = max(32, int(round(oh * self.roi_scale)) // 8 * 8)
-        sw = max(32, int(round(ow * self.roi_scale)) // 8 * 8)
+        # Keep compact ROIs (e.g. corner watermarks) at full resolution for crisp edges
+        eff_scale = 1.0 if (oh * ow <= 85_000) else self.roi_scale
+        sh = max(32, int(round(oh * eff_scale)) // 8 * 8)
+        sw = max(32, int(round(ow * eff_scale)) // 8 * 8)
         m_small = (cv2.resize(roi_mask, (sw, sh), interpolation=cv2.INTER_NEAREST) > 127).astype(
             np.float32
         )
         tm_base = torch.from_numpy(m_small).unsqueeze(0).unsqueeze(0).to(dev)
 
-        preds: list[np.ndarray] = []
+        # Static-ROI deduplication: identify keyframes whose unmasked context actually changed
+        unmasked = roi_mask <= 127
+        has_unmasked = bool(np.any(unmasked))
+        key_indices: list[int] = []
+        frame_to_key: list[int] = []
+        last_key_u: np.ndarray | None = None
+        for idx, f in enumerate(roi_frames):
+            if has_unmasked and last_key_u is not None:
+                cur_u = f[unmasked].astype(np.float32)
+                diff = np.abs(cur_u - last_key_u)
+                if float(np.mean(diff)) < 1.5 and float(np.percentile(diff, 95)) < 5.0:
+                    frame_to_key.append(len(key_indices) - 1)
+                    continue
+                last_key_u = cur_u
+            elif has_unmasked:
+                last_key_u = f[unmasked].astype(np.float32)
+            frame_to_key.append(len(key_indices))
+            key_indices.append(idx)
+
+        key_preds: list[np.ndarray] = []
         prev_raw: np.ndarray | None = None
         prev_pred: np.ndarray | None = None
-        for i in range(0, len(roi_frames), self.batch_size):
-            chunk = roi_frames[i : i + self.batch_size]
+        for i in range(0, len(key_indices), self.batch_size):
+            batch_idxs = key_indices[i : i + self.batch_size]
+            chunk = [roi_frames[k] for k in batch_idxs]
             rgbs = [
                 cv2.resize(
                     cv2.cvtColor(f, cv2.COLOR_BGR2RGB), (sw, sh), interpolation=cv2.INTER_AREA
@@ -851,8 +980,9 @@ class LaMaMPSSubEraser(_StreamingROISubEraser):
                         pred_bgr = 0.78 * pred_bgr + 0.22 * prev_pred
                 prev_raw = raw_f
                 prev_pred = pred_bgr
-                preds.append(np.clip(pred_bgr, 0, 255).astype(np.uint8))
-        return preds
+                key_preds.append(np.clip(pred_bgr, 0, 255).astype(np.uint8))
+
+        return [key_preds[k] for k in frame_to_key]
 
 
 class ProPainterMPSSubEraser(_StreamingROISubEraser):

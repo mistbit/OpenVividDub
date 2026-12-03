@@ -152,6 +152,7 @@ def create_app(
                 "dub": s.dub_provider,
                 "detect_subs": s.detect_subs_provider,
                 "erase": s.erase_provider,
+                "watermark_erase": s.watermark_erase_provider or "",
             },
         )
 

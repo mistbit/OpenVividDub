@@ -25,7 +25,7 @@ class BBox(BaseModel):
 
 
 class SubtitleMaskEvent(BaseModel):
-    """Detected text region over a contiguous frame/time interval."""
+    """Detected text or watermark region over a contiguous frame/time interval."""
 
     event_id: str
     start_sec: float = Field(ge=0)
@@ -34,8 +34,9 @@ class SubtitleMaskEvent(BaseModel):
     end_frame: int = Field(ge=0)
     bbox: BBox
     line_bboxes: list[BBox] = Field(default_factory=list)
+    mask_image_path: str | None = None
     text: str = ""
-    category: Literal["subtitle", "title", "scene", "logo"] = "subtitle"
+    category: Literal["subtitle", "title", "scene", "logo", "watermark"] = "subtitle"
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
 
 
@@ -49,6 +50,7 @@ class SubtitleMaskDoc(BaseModel):
     height: int = Field(gt=0)
     fps: float = Field(gt=0)
     roi: BBox | None = None
+    watermark_checked: bool = False
     events: list[SubtitleMaskEvent] = Field(default_factory=list)
     elapsed_sec: float = Field(ge=0)
 
@@ -59,6 +61,8 @@ class EraseResult(BaseModel):
     schema_version: str = "1.0"
     provider: str
     mode: Literal["fast", "clean"] = "fast"
+    watermark_provider: str | None = None
+    erased_watermarks: int = Field(default=0, ge=0)
     input_video_path: str
     mask_doc_path: str
     clean_video_path: str

@@ -454,6 +454,7 @@ class ProjectStore:
             target_lang=meta.config.target_lang,
             skip_separate=meta.config.skip_separate,
             erase_hardsubs=meta.config.erase_hardsubs,
+            erase_watermark=meta.config.erase_watermark,
             stale_stages=set(meta.stale_stages),
             running_stage=active_job_stage if active_job_status == "running" else None,
             failed_stage=failed_stage,

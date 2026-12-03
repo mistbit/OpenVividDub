@@ -301,3 +301,55 @@ def test_server_project_config_defaults_and_rerender_subtitle_modes(tmp_path: Pa
         rev2 = client.get("/api/projects/sub_mode_proj/review").json()
         assert rev2["burn_subtitles"] is True
         assert rev2["rendered_burn_subtitles"] is True
+
+
+def test_studio_watermark_config_enables_erase_stages_even_in_dub_mode(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    sample = tmp_path / "sample.mp4"
+    sample.write_bytes(b"fake")
+
+    app = create_app(work_dir=work, serve_static=False)
+    with TestClient(app) as client:
+        # 1. Default dub mode (erase_watermark=False) skips 07a / 07b
+        c_off = client.post(
+            "/api/projects",
+            json={
+                "title": "Dub No Watermark",
+                "source_type": "local",
+                "source_uri": str(sample),
+                "auto_start": False,
+                "config": {"solution": "dub", "erase_hardsubs": False},
+            },
+        )
+        assert c_off.status_code == 200
+        d_off = c_off.json()
+        assert d_off["config"]["erase_watermark"] is False
+        st_off = {s["stage_id"]: s["status"] for s in d_off["stages"]}
+        assert st_off["07a_detect_subs"] == "skipped"
+        assert st_off["07b_erase"] == "skipped"
+
+        # 2. Dub mode WITH erase_watermark=True + dedicated watermark_provider activates 07a / 07b
+        c_on = client.post(
+            "/api/projects",
+            json={
+                "title": "Dub With Bilibili Watermark",
+                "source_type": "local",
+                "source_uri": str(sample),
+                "auto_start": False,
+                "config": {
+                    "solution": "dub",
+                    "erase_hardsubs": False,
+                    "erase_watermark": True,
+                    "watermark_provider": "lama_mps",
+                    "watermark_box": "1550,40,1900,100",
+                },
+            },
+        )
+        assert c_on.status_code == 200
+        d_on = c_on.json()
+        assert d_on["config"]["erase_watermark"] is True
+        assert d_on["config"]["watermark_provider"] == "lama_mps"
+        assert d_on["config"]["watermark_box"] == "1550,40,1900,100"
+        st_on = {s["stage_id"]: s["status"] for s in d_on["stages"]}
+        assert st_on["07a_detect_subs"] == "pending"
+        assert st_on["07b_erase"] == "pending"

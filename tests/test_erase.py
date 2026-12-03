@@ -417,3 +417,247 @@ def test_streaming_chunked_eraser_preserves_contiguous_context(tmp_path: Path) -
     assert recorded_chunks[0][0] > 0  # first chunk gets clean frames before event
     assert recorded_chunks[1][0] == 4  # second chunk gets contiguous erased frames from chunk 1
     assert recorded_chunks[-1][2] > 0  # final chunk gets clean frames after event
+
+
+def test_parse_watermark_box_pixels_and_normalized() -> None:
+    import pytest
+
+    from open_vivid_dub.providers.watermark import parse_watermark_box
+
+    b_px = parse_watermark_box("1550, 40, 1900, 100", width=1920, height=1080)
+    assert (b_px.x1, b_px.y1, b_px.x2, b_px.y2) == (1550, 40, 1900, 100)
+
+    b_norm = parse_watermark_box("0.80,0.04,0.99,0.10", width=1920, height=1080)
+    assert (b_norm.x1, b_norm.y1, b_norm.x2, b_norm.y2) == (1536, 43, 1901, 108)
+
+    with pytest.raises(ValueError, match="Invalid watermark box"):
+        parse_watermark_box("10,20,30")
+
+
+def test_bilibili_watermark_detector_precision_and_zero_false_positives(tmp_path: Path) -> None:
+    from open_vivid_dub.providers.watermark import (
+        build_bilibili_wordmark_template,
+        detect_bilibili_watermark,
+    )
+
+    w, h, fps, n_frames = 960, 540, 24, 30
+    tmpl = build_bilibili_wordmark_template(height=30)
+    th, tw = tmpl.shape[:2]
+
+    def _make_dynamic_bg(i: int) -> np.ndarray:
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        phase = i * 0.45
+        b = 70 + 60 * np.sin((xx + i * 19) * 0.03 + phase)
+        g = 65 + 55 * np.cos((yy + i * 13) * 0.035 - phase)
+        r = 60 + 50 * np.sin((xx - yy + i * 17) * 0.025)
+        return np.clip(np.stack([b, g, r], axis=-1), 10, 190).astype(np.uint8)
+
+    # Case A: TR Bilibili watermark (nickname + logo, alpha=0.72) + opaque disclaimer RIGHT ABOVE it
+    tr_path = tmp_path / "bili_tr.mp4"
+    lx, ly = w - tw - 16, 26
+    alpha = 0.72
+    nick_mask = np.zeros((h, w), dtype=np.uint8)
+    cv2.putText(
+        nick_mask, "UP_NAME", (lx - 102, ly + th - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.65, 255, 2
+    )
+    logo_mask = np.zeros((h, w), dtype=np.uint8)
+    logo_mask[ly : ly + th, lx : lx + tw] = tmpl
+    wm_alpha = (cv2.bitwise_or(logo_mask, nick_mask).astype(np.float32) / 255.0) * alpha
+
+    disc_mask = np.zeros((h, w), dtype=np.uint8)
+    cv2.putText(
+        disc_mask, "FICTIONAL STORY", (lx - 130, ly - 5), cv2.FONT_HERSHEY_SIMPLEX, 0.55, 255, 2
+    )
+
+    tr_frames: list[np.ndarray] = []
+    for i in range(n_frames):
+        bg = _make_dynamic_bg(i).astype(np.float32)
+        blended = bg * (1.0 - wm_alpha[:, :, None]) + 255.0 * wm_alpha[:, :, None]
+        out_f = np.clip(blended, 0, 255).astype(np.uint8)
+        out_f[disc_mask > 127] = (255, 255, 255)
+        tr_frames.append(out_f)
+    _write_h264_video(tr_path, tr_frames, fps=fps)
+
+    evs_tr = detect_bilibili_watermark(tr_path, tmp_path / "out_tr", sample_count=20)
+    assert len(evs_tr) == 1
+    ev_tr = evs_tr[0]
+    assert ev_tr.category == "watermark"
+    assert "TR" in ev_tr.text
+    assert ev_tr.mask_image_path is not None and Path(ev_tr.mask_image_path).is_file()
+    # Must cover both logo and nickname, while NOT spilling upward into the opaque disclaimer!
+    assert ev_tr.bbox.x1 < lx - 30
+    assert ev_tr.bbox.x2 >= lx + tw - 4
+    assert ev_tr.bbox.y1 >= ly - 5
+    # Verify opaque disclaimer pixels above `ly` are completely untouched by the stroke mask
+    full_m = np.zeros((h, w), dtype=np.uint8)
+    crop_m = cv2.imread(ev_tr.mask_image_path, cv2.IMREAD_GRAYSCALE)
+    assert crop_m is not None
+    full_m[ev_tr.bbox.y1 : ev_tr.bbox.y2, ev_tr.bbox.x1 : ev_tr.bbox.x2] = crop_m
+    disc_overlap = int(np.sum((full_m > 127) & (disc_mask > 127)))
+    assert disc_overlap == 0
+
+    # Case B: TL corner standalone `bilibili` logo
+    tl_path = tmp_path / "bili_tl.mp4"
+    tl_x, tl_y = 18, 22
+    tl_alpha = np.zeros((h, w), dtype=np.float32)
+    tl_alpha[tl_y : tl_y + th, tl_x : tl_x + tw] = (tmpl.astype(np.float32) / 255.0) * 0.70
+    tl_frames = [
+        np.clip(
+            _make_dynamic_bg(i).astype(np.float32) * (1.0 - tl_alpha[:, :, None])
+            + 255.0 * tl_alpha[:, :, None],
+            0,
+            255,
+        ).astype(np.uint8)
+        for i in range(n_frames)
+    ]
+    _write_h264_video(tl_path, tl_frames, fps=fps)
+    evs_tl = detect_bilibili_watermark(tl_path, tmp_path / "out_tl", sample_count=20)
+    assert len(evs_tl) == 1
+    assert "TL" in evs_tl[0].text
+
+    # Case C: Negative control — random persistent corner text & shapes (NO Bilibili watermark)
+    neg_path = tmp_path / "no_bili.mp4"
+    neg_frames: list[np.ndarray] = []
+    for i in range(n_frames):
+        f = _make_dynamic_bg(i)
+        cv2.putText(
+            f, "MY CHANNEL", (w - 220, 45), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (240, 240, 240), 2
+        )
+        cv2.rectangle(f, (20, 20), (140, 52), (220, 220, 220), 2)
+        neg_frames.append(f)
+    _write_h264_video(neg_path, neg_frames, fps=fps)
+    evs_neg = detect_bilibili_watermark(neg_path, tmp_path / "out_neg", sample_count=20)
+    assert evs_neg == []
+
+
+def test_joint_subtitle_and_watermark_erase_isolates_static_borrow_and_providers(
+    tmp_path: Path,
+) -> None:
+    from open_vivid_dub.providers.erase_neural import _StreamingROISubEraser
+
+    w, h, fps, n_frames = 320, 240, 24, 36
+    vid_path = tmp_path / "joint.mp4"
+    frames: list[np.ndarray] = []
+    for i in range(n_frames):
+        # Static clean background so bottom subtitle MUST be static-borrowed even with a
+        # full-video top-right watermark active on frames 0..35!
+        bg = np.full((h, w, 3), 85, dtype=np.uint8)
+        bg[:, :, 1] = 110
+        # Protected top-left logo (must stay untouched)
+        cv2.rectangle(bg, (10, 10), (70, 32), (20, 210, 210), -1)
+        # Full-video top-right watermark
+        cv2.rectangle(bg, (235, 12), (305, 36), (245, 245, 245), -1)
+        # Bottom subtitle on frames 10..24
+        if 10 <= i <= 24:
+            cv2.rectangle(bg, (70, 185), (250, 215), (255, 255, 255), -1)
+        frames.append(bg)
+    _write_h264_video(vid_path, frames, fps=fps)
+
+    doc = SubtitleMaskDoc(
+        provider="mock",
+        video_path=str(vid_path),
+        width=w,
+        height=h,
+        fps=float(fps),
+        watermark_checked=True,
+        events=[
+            SubtitleMaskEvent(
+                event_id="logo_0001",
+                start_sec=0.0,
+                end_sec=1.5,
+                start_frame=0,
+                end_frame=n_frames - 1,
+                bbox=BBox(x1=10, y1=10, x2=70, y2=32),
+                text="PROTECTED",
+                category="logo",
+            ),
+            SubtitleMaskEvent(
+                event_id="wm_manual_0001",
+                start_sec=0.0,
+                end_sec=1.5,
+                start_frame=0,
+                end_frame=n_frames - 1,
+                bbox=BBox(x1=235, y1=12, x2=305, y2=36),
+                text="manual_watermark",
+                category="watermark",
+            ),
+            SubtitleMaskEvent(
+                event_id="sub_0001",
+                start_sec=10 / fps,
+                end_sec=24 / fps,
+                start_frame=10,
+                end_frame=24,
+                bbox=BBox(x1=70, y1=185, x2=250, y2=215),
+                text="字幕",
+                category="subtitle",
+            ),
+        ],
+        elapsed_sec=0.0,
+    )
+
+    calls: dict[str, int] = {"sub": 0, "wm": 0}
+
+    class _CountingEraser(_StreamingROISubEraser):
+        def __init__(self, tag: str) -> None:
+            super().__init__(frame_margin=1, crf=14)
+            self.name = f"mock_{tag}"
+            self._tag = tag
+
+        def _inpaint_roi_sequence(
+            self,
+            roi_frames: list[np.ndarray],
+            roi_mask: np.ndarray,
+            *,
+            clean_before_rois: list[np.ndarray],
+            clean_after_rois: list[np.ndarray],
+        ) -> list[np.ndarray]:
+            del clean_before_rois, clean_after_rois
+            calls[self._tag] += len(roi_frames)
+            return [cv2.inpaint(f, roi_mask, 3, cv2.INPAINT_TELEA) for f in roi_frames]
+
+    res = erase(
+        vid_path,
+        doc,
+        tmp_path / "out",
+        eraser_instance=_CountingEraser("sub"),
+        watermark_eraser_instance=_CountingEraser("wm"),
+    )
+    assert Path(res.clean_video_path).is_file()
+    assert res.erased_watermarks == 1
+    assert res.watermark_provider == "mock_wm"
+    # Subtitle was 100% handled by static borrow (0 neural calls) despite full-video TR watermark!
+    assert calls["sub"] == 0
+    assert calls["wm"] == n_frames
+
+    # Verify watermark erased, subtitle erased, and protected TL logo preserved
+    cap = cv2.VideoCapture(res.clean_video_path)
+    cap.set(cv2.CAP_PROP_POS_FRAMES, 16)
+    ok, f16 = cap.read()
+    cap.release()
+    assert ok and f16 is not None
+    # Top-left logo still yellow-ish (B low, G/R high)
+    assert float(np.mean(f16[14:28, 15:65, 1])) > 180.0
+    # Top-right watermark erased back to background (~85, 110, 85)
+    assert float(np.mean(f16[16:32, 240:300])) < 120.0
+    # Bottom subtitle erased back to background
+    assert float(np.mean(f16[190:210, 80:240])) < 120.0
+
+
+def test_detect_subs_watermark_only_skips_ocr(tmp_path: Path) -> None:
+    w, h, fps = 320, 240, 24
+    vid_path = tmp_path / "wm_only.mp4"
+    frames = [np.full((h, w, 3), 80, dtype=np.uint8) for _ in range(12)]
+    _write_h264_video(vid_path, frames, fps=fps)
+
+    doc = detect_subs(
+        vid_path,
+        tmp_path / "07_erase",
+        detect_subtitles=False,
+        detect_watermark=True,
+        watermark_box="240,10,310,40",
+    )
+    assert doc.provider == "bilibili_watermark"
+    assert doc.watermark_checked is True
+    assert len(doc.events) == 1
+    assert doc.events[0].category == "watermark"
+    assert (doc.events[0].bbox.x1, doc.events[0].bbox.y1) == (240, 10)

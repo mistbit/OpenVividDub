@@ -194,6 +194,7 @@ def inspect_pipeline_stages(
     target_lang: str = "en",
     skip_separate: bool = False,
     erase_hardsubs: bool | None = None,
+    erase_watermark: bool = False,
     stale_stages: set[str] | None = None,
     running_stage: str | None = None,
     failed_stage: str | None = None,
@@ -202,7 +203,8 @@ def inspect_pipeline_stages(
     out = output_dir.resolve()
     stale = stale_stages or set()
     do_dub = solution in {"full", "dub"}
-    do_erase = erase_hardsubs if erase_hardsubs is not None else (solution in {"full", "sub"})
+    do_erase_subs = erase_hardsubs if erase_hardsubs is not None else (solution in {"full", "sub"})
+    do_erase_any = do_erase_subs or erase_watermark
 
     ingest_res = _try_load_ingest(out)
     sep_res = _try_load_separate(out)
@@ -281,29 +283,56 @@ def inspect_pipeline_stages(
                 summary = f"{lufs} · 最大变速 {mix_res.max_speed_ratio:.2f}x".strip(" ·")
                 artifacts = [mix_res.dubbed_audio_path, mix_res.aligned_doc_path]
         elif stage_id == "07a_detect_subs":
-            if not do_erase:
+            if not do_erase_any:
                 status = "skipped"
-                summary = "当前方案不擦除硬字幕"
+                summary = "当前方案不擦除画面"
             elif mask_doc is not None:
                 status = "completed"
                 elapsed = mask_doc.elapsed_sec
                 sub_cnt = sum(1 for e in mask_doc.events if e.category == "subtitle")
-                summary = f"检出 {sub_cnt} 条字幕 / {len(mask_doc.events) - sub_cnt} 处保护区"
+                wm_cnt = sum(1 for e in mask_doc.events if e.category == "watermark")
+                prot_cnt = len(mask_doc.events) - sub_cnt - wm_cnt
+                if do_erase_subs and erase_watermark:
+                    wm_part = f" · {wm_cnt} 处水印" if wm_cnt else " · 无 B 站水印"
+                    summary = f"检出 {sub_cnt} 条字幕{wm_part}"
+                elif erase_watermark and not do_erase_subs:
+                    summary = f"检出 {wm_cnt} 处 B 站水印" if wm_cnt else "未检出 B 站水印"
+                else:
+                    summary = f"检出 {sub_cnt} 条字幕 / {prot_cnt} 处保护区"
                 artifacts = [str(out / "07_erase" / "subtitle_masks.json")]
         elif stage_id == "07b_erase":
-            if not do_erase:
+            if not do_erase_any:
                 status = "skipped"
-                summary = "当前方案不擦除硬字幕"
+                summary = "当前方案不擦除画面"
             elif erase_res is not None:
                 status = "completed"
                 elapsed = erase_res.elapsed_sec
-                summary = f"{erase_res.provider} ({erase_res.mode})"
+                wm_tag = ""
+                if erase_res.erased_watermarks > 0:
+                    if (
+                        erase_res.watermark_provider
+                        and erase_res.watermark_provider != erase_res.provider
+                    ):
+                        wm_tag = f" · 水印({erase_res.watermark_provider})"
+                    else:
+                        wm_tag = " · 含水印"
+                summary = f"{erase_res.provider} ({erase_res.mode}){wm_tag}"
                 artifacts = [erase_res.clean_video_path]
-            elif mask_doc is not None and not any(
-                e.category == "subtitle" for e in mask_doc.events
-            ):
-                status = "skipped"
-                summary = "未检测到硬字幕，自动跳过"
+            elif mask_doc is not None:
+                has_sub_ev = do_erase_subs and any(
+                    e.category == "subtitle" for e in mask_doc.events
+                )
+                has_wm_ev = erase_watermark and any(
+                    e.category == "watermark" for e in mask_doc.events
+                )
+                if not has_sub_ev and not has_wm_ev:
+                    status = "skipped"
+                    if do_erase_subs and erase_watermark:
+                        summary = "未检测到硬字幕或 B 站水印，自动跳过"
+                    elif erase_watermark:
+                        summary = "未检测到 B 站水印，自动跳过"
+                    else:
+                        summary = "未检测到硬字幕，自动跳过"
         elif stage_id == "08_render":
             if render_res is not None:
                 status = "completed"
@@ -361,6 +390,9 @@ def run_pipeline(
     box_backdrop: bool = False,
     burn_subtitles: bool = False,
     erase_hardsubs: bool | None = None,
+    erase_watermark: bool = False,
+    watermark_provider: str | None = None,
+    watermark_box: str | None = None,
     skip_separate: bool = False,
     resume: bool = False,
     stop_after: StageId | None = None,
@@ -647,62 +679,115 @@ def run_pipeline(
         if stop_after == "06_mix":
             return _finish_paused("06_mix")
 
-    # Step 07: Hard-subtitle detection + erasure (for `full` and `sub` solutions)
+    # Step 07: Hard-subtitle and/or Bilibili watermark detection + single-pass erasure
     video_for_render = Path(ingest_res.video_path)
-    do_erase = erase_hardsubs if erase_hardsubs is not None else (solution in {"full", "sub"})
-    if do_erase and ingest_res.media_info.video is not None:
+    do_erase_subs = erase_hardsubs if erase_hardsubs is not None else (solution in {"full", "sub"})
+    do_erase_any = do_erase_subs or erase_watermark
+    if do_erase_any and ingest_res.media_info.video is not None:
         mask_doc = _try_load_masks(out) if resume else None
+        if mask_doc is not None:
+            if erase_watermark and not mask_doc.watermark_checked:
+                mask_doc = None
+            elif do_erase_subs and mask_doc.provider == "bilibili_watermark":
+                mask_doc = None
         if mask_doc is not None:
             _emit(
                 progress_callback,
-                {"type": "stage_cached", "stage": "07a_detect_subs", "message": "复用已有字幕掩码"},
+                {
+                    "type": "stage_cached",
+                    "stage": "07a_detect_subs",
+                    "message": "复用已有画面检测掩码",
+                },
             )
         else:
+            if do_erase_subs and erase_watermark:
+                scan_msg = "正在扫描原视频硬字幕与 B 站水印…"
+            elif erase_watermark:
+                scan_msg = "正在精准检测 B 站官方水印…"
+            else:
+                scan_msg = "正在扫描原视频硬字幕区域…"
             _emit(
                 progress_callback,
                 {
                     "type": "stage_started",
                     "stage": "07a_detect_subs",
-                    "message": "正在扫描原视频硬字幕区域…",
+                    "message": scan_msg,
                 },
             )
-            mask_doc = detect_subs(video_for_render, out / "07_erase", provider=detect_provider)
+            mask_doc = detect_subs(
+                video_for_render,
+                out / "07_erase",
+                provider=detect_provider,
+                detect_subtitles=do_erase_subs,
+                detect_watermark=erase_watermark,
+                watermark_box=watermark_box,
+            )
             sub_cnt = sum(1 for e in mask_doc.events if e.category == "subtitle")
+            wm_cnt = sum(1 for e in mask_doc.events if e.category == "watermark")
+            if do_erase_subs and erase_watermark:
+                done_msg = f"画面检测完成：发现 {sub_cnt} 条字幕、{wm_cnt} 处水印"
+            elif erase_watermark:
+                done_msg = (
+                    f"水印检测完成：发现 {wm_cnt} 处 B 站水印"
+                    if wm_cnt
+                    else "未检测到 B 站官方水印"
+                )
+            else:
+                done_msg = f"字幕检测完成：发现 {sub_cnt} 条字幕事件"
             _emit(
                 progress_callback,
                 {
                     "type": "stage_completed",
                     "stage": "07a_detect_subs",
                     "elapsed_sec": mask_doc.elapsed_sec,
-                    "message": f"字幕检测完成：发现 {sub_cnt} 条字幕事件",
+                    "message": done_msg,
                 },
             )
         steps.append("07a_detect_subs")
         if stop_after == "07a_detect_subs":
             return _finish_paused("07a_detect_subs")
 
-        if any(e.category == "subtitle" for e in mask_doc.events):
+        has_sub_targets = do_erase_subs and any(e.category == "subtitle" for e in mask_doc.events)
+        has_wm_targets = erase_watermark and any(e.category == "watermark" for e in mask_doc.events)
+        if has_sub_targets or has_wm_targets:
             erase_res = _try_load_erase(out) if resume else None
+            if erase_res is not None and has_wm_targets and erase_res.erased_watermarks == 0:
+                erase_res = None
             if erase_res is not None:
                 _emit(
                     progress_callback,
                     {"type": "stage_cached", "stage": "07b_erase", "message": "复用已有擦除后底片"},
                 )
             else:
+                if has_sub_targets and has_wm_targets:
+                    erase_msg = "正在联合无痕擦除硬字幕与 B 站水印…"
+                elif has_wm_targets:
+                    erase_msg = "正在无痕擦除 B 站官方水印…"
+                else:
+                    erase_msg = "正在无痕擦除原始硬字幕…"
                 _emit(
                     progress_callback,
                     {
                         "type": "stage_started",
                         "stage": "07b_erase",
-                        "message": "正在无痕擦除原始硬字幕…",
+                        "message": erase_msg,
                     },
                 )
+                # Filter events strictly to requested categories before erasure
+                effective_events = [
+                    e
+                    for e in mask_doc.events
+                    if (e.category != "subtitle" or do_erase_subs)
+                    and (e.category != "watermark" or erase_watermark)
+                ]
+                eff_doc = mask_doc.model_copy(update={"events": effective_events})
                 erase_res = erase(
                     video_for_render,
-                    mask_doc,
+                    eff_doc,
                     out / "07_erase",
                     provider=erase_provider,
                     mode=erase_mode,
+                    watermark_provider=watermark_provider,
                 )
                 _emit(
                     progress_callback,
@@ -710,7 +795,7 @@ def run_pipeline(
                         "type": "stage_completed",
                         "stage": "07b_erase",
                         "elapsed_sec": erase_res.elapsed_sec,
-                        "message": f"硬字幕擦除完成 ({erase_res.elapsed_sec:.1f}s)",
+                        "message": f"画面擦除完成 ({erase_res.elapsed_sec:.1f}s)",
                     },
                 )
             total_cost += erase_res.estimated_cost_cny

@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     dub_provider: str = Field(default="qwen3_mlx", alias="OVD_DUB_PROVIDER")
     detect_subs_provider: str = Field(default="auto", alias="OVD_DETECT_SUBS_PROVIDER")
     erase_provider: str = Field(default="lama_mps", alias="OVD_ERASE_PROVIDER")
+    watermark_erase_provider: str | None = Field(
+        default=None, alias="OVD_WATERMARK_ERASE_PROVIDER"
+    )
 
     # Free / optional tokens
     hf_token: str | None = Field(default=None, alias="HF_TOKEN")

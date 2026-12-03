@@ -34,6 +34,9 @@ class ProjectConfig(BaseModel):
     skip_separate: bool = False
     pause_after_translate: bool = True
     erase_hardsubs: bool | None = None
+    erase_watermark: bool = False
+    watermark_provider: str | None = None
+    watermark_box: str | None = None
     erase_mode: Literal["fast", "clean"] = "fast"
     video_bitrate: str | None = None
     glossary: dict[str, str] = Field(default_factory=dict)

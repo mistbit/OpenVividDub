@@ -101,6 +101,9 @@ export function NewProjectModal({
   const [solution, setSolution] = useState<SolutionMode>("full");
   const [burnSubtitles, setBurnSubtitles] = useState(false);
   const [eraseHardsubs, setEraseHardsubs] = useState(true);
+  const [eraseWatermark, setEraseWatermark] = useState(false);
+  const [watermarkProvider, setWatermarkProvider] = useState("");
+  const [watermarkBox, setWatermarkBox] = useState("");
   const [bilingual, setBilingual] = useState(false);
   const [boxBackdrop, setBoxBackdrop] = useState(false);
   const [category, setCategory] = useState<ContentCategory>("knowledge");
@@ -250,6 +253,9 @@ export function NewProjectModal({
       skip_separate: skipSeparate,
       pause_after_translate: pauseAfterTranslate,
       erase_hardsubs: eraseHardsubs,
+      erase_watermark: eraseWatermark,
+      watermark_provider: eraseWatermark && watermarkProvider ? watermarkProvider : null,
+      watermark_box: eraseWatermark && watermarkBox.trim() ? watermarkBox.trim() : null,
       burn_subtitles: burnSubtitles,
       bilingual,
       box_backdrop: burnSubtitles ? boxBackdrop : false,
@@ -804,7 +810,7 @@ export function NewProjectModal({
               />
             </div>
 
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {(
                 [
                   {
@@ -814,6 +820,14 @@ export function NewProjectModal({
                     set: setEraseHardsubs,
                     label: "擦除原硬字幕",
                     hint: "无硬字幕原片可关闭提速",
+                  },
+                  {
+                    key: "watermark",
+                    checked: eraseWatermark,
+                    disabled: false,
+                    set: setEraseWatermark,
+                    label: "去除 B 站水印",
+                    hint: "仅精准擦除 B 站官方角标（默认关闭）",
                   },
                   {
                     key: "bilingual",
@@ -1029,16 +1043,16 @@ export function NewProjectModal({
                       ))}
                     </select>
                   </div>
-                  <div className={!eraseHardsubs ? "opacity-55" : ""}>
+                  <div className={!eraseHardsubs && !eraseWatermark ? "opacity-55" : ""}>
                     <label
                       className="mb-1 block text-[11.5px]"
                       style={{ color: "var(--text-secondary)" }}
                     >
-                      擦除画质档{!eraseHardsubs ? "（未开启擦除）" : ""}
+                      擦除画质档{!eraseHardsubs && !eraseWatermark ? "（未开启擦除）" : ""}
                     </label>
                     <select
                       value={eraseMode}
-                      disabled={!eraseHardsubs}
+                      disabled={!eraseHardsubs && !eraseWatermark}
                       onChange={(e) => setEraseMode(e.target.value as "fast" | "clean")}
                       className="apple-input w-full rounded-xl px-2.5 py-1.5 text-[12.5px] disabled:cursor-not-allowed"
                     >
@@ -1059,6 +1073,45 @@ export function NewProjectModal({
                       onChange={(e) => setTranslateModel(e.target.value)}
                       placeholder={systemInfo?.defaults.translate_model ?? "deepseek-chat"}
                       className="apple-input w-full rounded-xl px-2.5 py-1.5 text-[12.5px]"
+                    />
+                  </div>
+                </div>
+
+                {/* Configurable Bilibili Watermark Engine & Optional Manual Box Fallback */}
+                <div className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${!eraseWatermark ? "opacity-55" : ""}`}>
+                  <div>
+                    <label
+                      className="mb-1 block text-[11.5px]"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      水印擦除引擎{!eraseWatermark ? "（需先勾选去除 B 站水印）" : ""}
+                    </label>
+                    <select
+                      value={watermarkProvider}
+                      disabled={!eraseWatermark}
+                      onChange={(e) => setWatermarkProvider(e.target.value)}
+                      className="apple-input w-full rounded-xl px-2.5 py-1.5 text-[12.5px] disabled:cursor-not-allowed"
+                    >
+                      <option value="">跟随擦除画质档（推荐）</option>
+                      <option value="lama_mps">均衡快速 (LaMa MPS · 静帧缓存)</option>
+                      <option value="propainter_mps">影视洁净 (ProPainter MPS)</option>
+                      <option value="fast_opencv">极速轻量 (OpenCV CPU)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      className="mb-1 block text-[11.5px]"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      自定义水印坐标（可选兜底）
+                    </label>
+                    <input
+                      type="text"
+                      value={watermarkBox}
+                      disabled={!eraseWatermark}
+                      onChange={(e) => setWatermarkBox(e.target.value)}
+                      placeholder="留空自动精准检测 B 站水印，或填 x1,y1,x2,y2"
+                      className="apple-input w-full rounded-xl px-2.5 py-1.5 text-[12.5px] disabled:cursor-not-allowed"
                     />
                   </div>
                 </div>

@@ -962,10 +962,24 @@ class OpenCVFastSubEraser(_StreamingROISubEraser):
         clean_after_rois: list[np.ndarray],
     ) -> list[np.ndarray]:
         del clean_before_rois, clean_after_rois
+        unmasked = roi_mask <= 127
+        has_unmasked = bool(np.any(unmasked))
         preds: list[np.ndarray] = []
         prev_raw: np.ndarray | None = None
         prev_res: np.ndarray | None = None
+        last_key_u: np.ndarray | None = None
+        last_key_out: np.ndarray | None = None
         for roi in roi_frames:
+            if has_unmasked and last_key_u is not None and last_key_out is not None:
+                cur_u = roi[unmasked].astype(np.float32)
+                diff = np.abs(cur_u - last_key_u)
+                if float(np.mean(diff)) < 1.5 and float(np.percentile(diff, 95)) < 5.0:
+                    preds.append(last_key_out)
+                    continue
+                last_key_u = cur_u
+            elif has_unmasked:
+                last_key_u = roi[unmasked].astype(np.float32)
+
             inp = cv2.inpaint(roi, roi_mask, self.inpaint_radius, cv2.INPAINT_TELEA).astype(
                 np.float32
             )
@@ -975,7 +989,9 @@ class OpenCVFastSubEraser(_StreamingROISubEraser):
                     inp = 0.72 * inp + 0.28 * prev_res
             prev_raw = raw_f
             prev_res = inp
-            preds.append(np.clip(inp, 0, 255).astype(np.uint8))
+            out_u8 = np.clip(inp, 0, 255).astype(np.uint8)
+            last_key_out = out_u8
+            preds.append(out_u8)
         return preds
 
 

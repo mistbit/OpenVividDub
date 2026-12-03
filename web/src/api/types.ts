@@ -55,6 +55,9 @@ export interface ProjectConfig {
   skip_separate: boolean;
   pause_after_translate: boolean;
   erase_hardsubs: boolean | null;
+  erase_watermark: boolean;
+  watermark_provider: string | null;
+  watermark_box: string | null;
   erase_mode: "fast" | "clean";
   video_bitrate: string | null;
   glossary: Record<string, string>;

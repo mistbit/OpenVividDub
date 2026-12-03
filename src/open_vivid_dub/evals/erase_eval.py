@@ -63,6 +63,15 @@ def evaluate_detect_subs(
             status=CheckStatus.PASS,
         )
     )
+    if pred.watermark_checked:
+        pred_wms = [e for e in pred.events if e.category == "watermark"]
+        metrics.append(
+            MetricItem(
+                name="detected_watermark_events",
+                value=len(pred_wms),
+                status=CheckStatus.PASS,
+            )
+        )
 
     if gt_mask_path is None or not gt_mask_path.exists():
         return AtomEvalResult(
@@ -295,7 +304,7 @@ def compute_region_video_metrics(
     clean_f = clean_frames[:n].astype(np.float32)
     ref_non_mask_f = non_mask_ref_frames[:n].astype(np.float32)
 
-    sub_events = [e for e in mask_doc.events if e.category == "subtitle"]
+    sub_events = [e for e in mask_doc.events if e.category in {"subtitle", "watermark"}]
     distractor_events = [e for e in mask_doc.events if e.category in {"logo", "title", "scene"}]
     mask_sq_errs: list[float] = []
     non_mask_sq_errs: list[float] = []
