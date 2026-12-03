@@ -14,6 +14,7 @@ from open_vivid_dub.providers.dubbers import (
     DUBBER_REGISTRY,
     Qwen3MLXDubber,
     assess_segment_audio,
+    list_ui_dubber_metadata,
     resolve_qwen3_language,
     trim_and_normalize_waveform,
     write_pcm16_wav,
@@ -137,3 +138,17 @@ def test_dub_auto_retries_dead_audio_and_persists_manifest(tmp_path: Path) -> No
 
     ev = verify_dub(manifest, speaker_refs=loaded_refs, compute_wer=False, compute_sim=False)
     assert ev.status == CheckStatus.PASS
+
+
+def test_list_ui_dubber_metadata_curates_and_orders_options() -> None:
+    items = list_ui_dubber_metadata(default_provider="qwen3_mlx")
+    ids = [m.id for m in items]
+    assert ids == ["qwen3_mlx", "qwen3_mlx_icl"]
+    assert items[0].recommended is True
+    assert items[0].requires_clean_vocals is False
+    assert items[1].recommended is False
+    assert items[1].requires_clean_vocals is True
+
+    # Explicitly configured hidden default still surfaces first
+    override_items = list_ui_dubber_metadata(default_provider="qwen3_mlx_0.6b")
+    assert [m.id for m in override_items] == ["qwen3_mlx_0.6b", "qwen3_mlx", "qwen3_mlx_icl"]

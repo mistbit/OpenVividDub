@@ -67,6 +67,20 @@ BILIBILI_QUALITY_LABELS: dict[int, str] = {
     16: "360P 流畅",
 }
 
+BILIBILI_QUALITY_ALIASES: dict[str, int] = {
+    **STANDARD_QUALITY_ALIASES,
+    **{label.strip().lower(): qid for qid, label in BILIBILI_QUALITY_LABELS.items()},
+    # Bilibili support_formats `new_description` variants
+    "1080p 高码率": 112,
+    "1080p 60帧": 116,
+    "高清 1080p": 80,
+    "高清 720p": 64,
+    "清晰 480p": 32,
+    "流畅 360p": 16,
+    "超清 4k": 120,
+    "超高清 8k": 127,
+}
+
 BILIBILI_AUDIO_LABELS: dict[int, str] = {
     30251: "Hi-Res FLAC",
     30250: "Dolby Atmos",
@@ -286,7 +300,8 @@ class BilibiliFetcher(BaseVideoFetcher):
 
     @staticmethod
     def _ensure_guest_buvid(client: httpx.Client) -> None:
-        if client.cookies.get("buvid3"):
+        # Inspect the underlying jar directly so multi-domain cookies never raise CookieConflict.
+        if any(c.name == "buvid3" and c.value for c in client.cookies.jar):
             return
         resp = client.get("https://api.bilibili.com/x/frontend/finger/spi")
         resp.raise_for_status()
@@ -578,6 +593,21 @@ class BilibiliFetcher(BaseVideoFetcher):
             return res, mixin_key
 
     @staticmethod
+    def _quality_aliases_for(sniff_res: VideoSniffResult | None = None) -> dict[str, int]:
+        """Build quality label -> ID mapping from static aliases and live sniff metadata."""
+        aliases = dict(BILIBILI_QUALITY_ALIASES)
+        if sniff_res is not None:
+            for qid, desc in zip(
+                sniff_res.accept_qualities, sniff_res.accept_descriptions, strict=False
+            ):
+                if desc.strip():
+                    aliases[desc.strip().lower()] = qid
+            for stream in sniff_res.video_streams:
+                if stream.quality_label.strip():
+                    aliases[stream.quality_label.strip().lower()] = stream.quality_id
+        return aliases
+
+    @staticmethod
     def _maybe_write_sniff(res: VideoSniffResult, output_dir: Path | None) -> None:
         if output_dir is not None:
             out = output_dir.resolve()
@@ -656,6 +686,7 @@ class BilibiliFetcher(BaseVideoFetcher):
                 auth=auth,
                 cookie_domain=".bilibili.com",
                 quality=quality,
+                quality_aliases=self._quality_aliases_for(),
                 audio_only=audio_only,
                 download_cover=download_cover,
                 download_subtitles=download_subtitles,
@@ -672,6 +703,7 @@ class BilibiliFetcher(BaseVideoFetcher):
             output_dir=out_dir,
         )
 
+        quality_aliases = self._quality_aliases_for(sniff_res)
         if sniff_res.requires_fallback_backend:
             if backend == "native":
                 raise RuntimeError(
@@ -685,6 +717,7 @@ class BilibiliFetcher(BaseVideoFetcher):
                 auth=auth,
                 cookie_domain=".bilibili.com",
                 quality=quality,
+                quality_aliases=quality_aliases,
                 audio_only=audio_only,
                 download_cover=download_cover,
                 download_subtitles=download_subtitles,
@@ -694,7 +727,7 @@ class BilibiliFetcher(BaseVideoFetcher):
                 t0=t0,
             )
 
-        requested_qn = parse_quality_target(quality, STANDARD_QUALITY_ALIASES)
+        requested_qn = parse_quality_target(quality, quality_aliases)
         if filename_stem:
             stem = sanitize_filename(filename_stem, default="bilibili_video", max_len=100)
         else:

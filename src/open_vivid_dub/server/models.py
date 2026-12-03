@@ -255,6 +255,16 @@ class CreateJobRequest(BaseModel):
     force_stages: list[StageId] = Field(default_factory=list)
 
 
+class ProviderOption(BaseModel):
+    """User-facing provider option metadata for Studio UI selectors."""
+
+    id: str
+    label: str
+    description: str = ""
+    recommended: bool = False
+    requires_clean_vocals: bool = False
+
+
 class SystemInfo(BaseModel):
     platform: str
     work_dir: str
@@ -262,4 +272,5 @@ class SystemInfo(BaseModel):
     llm_configured: bool
     hf_token_configured: bool
     providers: dict[str, list[str]]
+    dub_providers: list[ProviderOption] = Field(default_factory=list)
     defaults: dict[str, str]

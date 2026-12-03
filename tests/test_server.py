@@ -99,7 +99,12 @@ def test_server_discovers_cli_project_review_edit_and_range_media(tmp_path: Path
     with TestClient(app) as client:
         info = client.get("/api/system/info")
         assert info.status_code == 200
-        assert info.json()["ffmpeg_ready"] is True
+        info_data = info.json()
+        assert info_data["ffmpeg_ready"] is True
+        dub_opts = info_data["dub_providers"]
+        assert [o["id"] for o in dub_opts] == ["qwen3_mlx", "qwen3_mlx_icl"]
+        assert dub_opts[0]["recommended"] is True
+        assert dub_opts[1]["requires_clean_vocals"] is True
 
         listed = client.get("/api/projects")
         assert listed.status_code == 200

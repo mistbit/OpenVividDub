@@ -229,6 +229,14 @@ export interface SniffResult {
   video_streams: RemoteVideoStream[];
 }
 
+export interface ProviderOption {
+  id: string;
+  label: string;
+  description: string;
+  recommended: boolean;
+  requires_clean_vocals: boolean;
+}
+
 export interface SystemInfo {
   platform: string;
   work_dir: string;
@@ -236,6 +244,7 @@ export interface SystemInfo {
   llm_configured: boolean;
   hf_token_configured: boolean;
   providers: Record<string, string[]>;
+  dub_providers?: ProviderOption[];
   defaults: Record<string, string>;
 }
 

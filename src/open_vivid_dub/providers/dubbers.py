@@ -5,6 +5,7 @@ from __future__ import annotations
 import gc
 import time
 import wave
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
@@ -500,3 +501,89 @@ DUBBER_REGISTRY.register(
         **kw,
     ),
 )
+
+
+@dataclass(frozen=True)
+class DubberMetadata:
+    """User-facing metadata for presenting dubbing engines in Studio UI."""
+
+    id: str
+    label: str
+    description: str
+    recommended: bool = False
+    ui_visible: bool = True
+    requires_clean_vocals: bool = False
+    sort_order: int = 100
+
+
+DUBBER_METADATA: dict[str, DubberMetadata] = {
+    "qwen3_mlx": DubberMetadata(
+        id="qwen3_mlx",
+        label="标准均衡 (Qwen3 · 推荐)",
+        description=(
+            "Qwen3-TTS 1.7B (x-vector) · 默认推荐："
+            "英文发音自然、稳定抗底噪，适配绝大多数视频。"
+        ),
+        recommended=True,
+        ui_visible=True,
+        requires_clean_vocals=False,
+        sort_order=10,
+    ),
+    "qwen3_mlx_icl": DubberMetadata(
+        id="qwen3_mlx_icl",
+        label="高相似克隆 (Qwen3 ICL)",
+        description=(
+            "Qwen3-TTS 1.7B (ICL) · 共用 1.7B 权重，声纹更贴近原声，"
+            "但速度较慢、略带口音，且依赖纯净人声分离。"
+        ),
+        recommended=False,
+        ui_visible=True,
+        requires_clean_vocals=True,
+        sort_order=20,
+    ),
+    "qwen3_mlx_0.6b": DubberMetadata(
+        id="qwen3_mlx_0.6b",
+        label="轻量快速 (Qwen3 0.6B)",
+        description=(
+            "Qwen3-TTS 0.6B (x-vector) · 显存占用更低、速度更快，"
+            "但音质略弱且首次使用需额外下载权重。"
+        ),
+        recommended=False,
+        ui_visible=False,
+        requires_clean_vocals=False,
+        sort_order=30,
+    ),
+    "chatterbox_mlx": DubberMetadata(
+        id="chatterbox_mlx",
+        label="Chatterbox Turbo（已淘汰）",
+        description="已淘汰实验引擎：中→英跨语种音色相似度偏低且发音易抖动。",
+        recommended=False,
+        ui_visible=False,
+        requires_clean_vocals=False,
+        sort_order=90,
+    ),
+}
+
+
+def list_ui_dubber_metadata(default_provider: str | None = None) -> list[DubberMetadata]:
+    """Return curated dubber options for UI selectors while keeping CLI/registry intact."""
+    items: list[DubberMetadata] = []
+    for name in DUBBER_REGISTRY.list_names():
+        meta = DUBBER_METADATA.get(name)
+        if meta is None:
+            meta = DubberMetadata(
+                id=name,
+                label=name,
+                description="自定义注册配音引擎。",
+                sort_order=50,
+            )
+        if meta.ui_visible or (default_provider and name == default_provider):
+            items.append(meta)
+    items.sort(
+        key=lambda m: (
+            0 if default_provider and m.id == default_provider else 1,
+            m.sort_order,
+            m.id,
+        )
+    )
+    return items

@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from open_vivid_dub.atoms.fetch import sniff_video
 from open_vivid_dub.config import get_settings
 from open_vivid_dub.media_tools import resolve_ffmpeg
-from open_vivid_dub.providers.dubbers import DUBBER_REGISTRY
+from open_vivid_dub.providers.dubbers import DUBBER_REGISTRY, list_ui_dubber_metadata
 from open_vivid_dub.providers.erasers import SUB_DETECTOR_REGISTRY, SUB_ERASER_REGISTRY
 from open_vivid_dub.providers.separators import SEPARATOR_REGISTRY
 from open_vivid_dub.providers.transcribers import TRANSCRIBER_REGISTRY
@@ -33,6 +33,7 @@ from open_vivid_dub.server.models import (
     JobRecord,
     ProjectDetail,
     ProjectSummary,
+    ProviderOption,
     ReviewPayload,
     SniffRequest,
     SystemInfo,
@@ -133,6 +134,16 @@ def create_app(
                 "detect_subs": SUB_DETECTOR_REGISTRY.list_names(),
                 "erase": SUB_ERASER_REGISTRY.list_names(),
             },
+            dub_providers=[
+                ProviderOption(
+                    id=m.id,
+                    label=m.label,
+                    description=m.description,
+                    recommended=m.recommended,
+                    requires_clean_vocals=m.requires_clean_vocals,
+                )
+                for m in list_ui_dubber_metadata(default_provider=s.dub_provider)
+            ],
             defaults={
                 "separator": s.separator_provider,
                 "asr": s.asr_provider,

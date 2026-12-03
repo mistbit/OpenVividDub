@@ -190,6 +190,22 @@ def resolve_fetch_auth(
     return ResolvedAuth(cookies={}, source="guest")
 
 
+def _dedupe_cookie_domains(cookie_domains: tuple[str, ...]) -> tuple[str, ...]:
+    """Collapse redundant dot/bare domain aliases (e.g. `.bilibili.com` and `bilibili.com`)."""
+    if not cookie_domains:
+        return ("",)
+    by_host: dict[str, str] = {}
+    for raw in cookie_domains:
+        dom = raw.strip()
+        if not dom:
+            continue
+        host = dom.lower().lstrip(".")
+        # Prefer leading-dot wildcard when both `.example.com` and `example.com` appear.
+        if host not in by_host or dom.startswith("."):
+            by_host[host] = dom
+    return tuple(by_host.values()) or ("",)
+
+
 def build_http_client(
     cookies: dict[str, str],
     *,
@@ -215,7 +231,7 @@ def build_http_client(
         kwargs["trust_env"] = True
 
     client = httpx.Client(**kwargs)
-    domains = cookie_domains or ("",)
+    domains = _dedupe_cookie_domains(cookie_domains)
     for k, v in cookies.items():
         for dom in domains:
             if dom:
@@ -280,7 +296,11 @@ def parse_quality_target(quality: str | int, aliases: dict[str, int] | None = No
     """Resolve `'best'`, `'1080p'`, or numeric quality strings to an integer quality ID."""
     if isinstance(quality, int):
         return quality
-    eff_aliases = aliases or STANDARD_QUALITY_ALIASES
+    eff_aliases = (
+        {k.strip().lower(): v for k, v in aliases.items()}
+        if aliases is not None
+        else STANDARD_QUALITY_ALIASES
+    )
     q = quality.strip().lower()
     if q in {"best", "max", "highest", "auto"}:
         return 999
@@ -469,6 +489,7 @@ def download_ytdlp_media(
     auth: ResolvedAuth | None = None,
     cookie_domain: str = ".bilibili.com",
     quality: str | int = "best",
+    quality_aliases: dict[str, int] | None = None,
     audio_only: bool = False,
     download_cover: bool = False,
     download_subtitles: bool = False,
@@ -493,7 +514,7 @@ def download_ytdlp_media(
     if audio_only:
         fmt = "bestaudio[ext=m4a]/bestaudio/best"
     else:
-        qn = parse_quality_target(quality)
+        qn = parse_quality_target(quality, quality_aliases)
         height_cap = {
             127: 4320,
             120: 2160,

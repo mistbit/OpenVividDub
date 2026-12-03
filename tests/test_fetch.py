@@ -244,6 +244,69 @@ def test_shared_auth_resolution_and_browser_fallback(
         )
 
 
+def test_build_http_client_dedupes_domains_and_avoids_cookie_conflict() -> None:
+    cookies = {"SESSDATA": "s_val", "buvid3": "b3_val"}
+    with fetch_common.build_http_client(
+        cookies,
+        cookie_domains=("bilibili.com", ".bilibili.com"),
+    ) as client:
+        assert len(list(client.cookies.jar)) == 2
+        assert client.cookies.get("buvid3") == "b3_val"
+        for url in ("https://bilibili.com/", "https://www.bilibili.com/", "https://api.bilibili.com/"):
+            hdr = client.build_request("GET", url).headers.get("cookie", "")
+            assert hdr.count("buvid3=b3_val") == 1
+            assert hdr.count("SESSDATA=s_val") == 1
+
+    # Distinct domains are still preserved, and _ensure_guest_buvid handles multi-domain jars.
+    spi_called = False
+
+    def _fail_if_spi(request: httpx.Request) -> httpx.Response:
+        nonlocal spi_called
+        spi_called = True
+        return httpx.Response(500)
+
+    fetcher = BilibiliFetcher()
+    with fetcher._open_client(cookies) as bili_client:
+        assert len(list(bili_client.cookies.jar)) == 2
+        bili_client._transport = httpx.MockTransport(_fail_if_spi)
+        bili_client.cookies.set("buvid3", "b3_sub", domain="api.bilibili.com")
+        fetcher._ensure_guest_buvid(bili_client)
+    assert spi_called is False
+
+
+def test_parse_quality_target_accepts_bilibili_display_labels() -> None:
+    sniff = VideoSniffResult(
+        platform="bilibili",
+        provider="bilibili",
+        source_input="BV1TEST12345",
+        resolved_url="https://www.bilibili.com/video/BV1TEST12345/",
+        video_id="BV1TEST12345",
+        title="Test Video",
+        accept_qualities=[112, 80, 32],
+        accept_descriptions=["1080P 高码率", "高清 1080P", "清晰 480P"],
+        video_streams=[
+            RemoteVideoStream(
+                quality_id=112,
+                quality_label="1080P 高码率",
+                width=1920,
+                height=1080,
+                fps=30.0,
+                codec="avc",
+                codecs_raw="avc1.640028",
+                bandwidth_bps=3000000,
+                urls=["https://example.com/112.m4s"],
+            )
+        ],
+    )
+    aliases = BilibiliFetcher._quality_aliases_for(sniff)
+    assert fetch_common.parse_quality_target("1080P 高码率", aliases) == 112
+    assert fetch_common.parse_quality_target("高清 1080P", aliases) == 80
+    assert fetch_common.parse_quality_target("112", aliases) == 112
+    assert fetch_common.parse_quality_target("1080p+", aliases) == 112
+    with pytest.raises(ValueError, match="Unsupported quality"):
+        fetch_common.parse_quality_target("invalid_qn", aliases)
+
+
 def _split_synthetic_dash(src_mp4: Path, out_dir: Path) -> tuple[bytes, bytes]:
     ffmpeg = resolve_ffmpeg()
     v_path = out_dir / "dash_v.mp4"

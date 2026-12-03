@@ -21,6 +21,7 @@ import { api } from "../api/client";
 import type {
   ContentCategory,
   ProjectConfig,
+  ProviderOption,
   SniffResult,
   SolutionMode,
   SystemInfo,
@@ -40,6 +41,24 @@ interface GlossaryRow {
   src: string;
   tgt: string;
 }
+
+const FALLBACK_DUB_OPTIONS: ProviderOption[] = [
+  {
+    id: "qwen3_mlx",
+    label: "标准均衡 (Qwen3 · 推荐)",
+    description: "Qwen3-TTS 1.7B (x-vector) · 默认推荐：英文发音自然、稳定抗底噪，适配绝大多数视频。",
+    recommended: true,
+    requires_clean_vocals: false,
+  },
+  {
+    id: "qwen3_mlx_icl",
+    label: "高相似克隆 (Qwen3 ICL)",
+    description:
+      "Qwen3-TTS 1.7B (ICL) · 共用 1.7B 权重，声纹更贴近原声，但速度较慢、略带口音，且依赖纯净人声分离。",
+    recommended: false,
+    requires_clean_vocals: true,
+  },
+];
 
 export function NewProjectModal({
   open,
@@ -152,7 +171,8 @@ export function NewProjectModal({
         setTitle(res.title);
       }
       if (res.video_streams.length > 0) {
-        setFetchQuality(res.video_streams[0].quality_label);
+        const topQn = Math.max(...res.video_streams.map((s) => s.quality_id));
+        setFetchQuality(String(topQn));
       } else {
         setFetchQuality("best");
       }
@@ -163,6 +183,26 @@ export function NewProjectModal({
       setSniffing(false);
     }
   };
+
+  const defaultDubProvider = systemInfo?.defaults.dub ?? "qwen3_mlx";
+  const baseDubOptions =
+    systemInfo?.dub_providers && systemInfo.dub_providers.length > 0
+      ? systemInfo.dub_providers
+      : FALLBACK_DUB_OPTIONS;
+  const dubOptions = baseDubOptions.some((opt) => opt.id === defaultDubProvider)
+    ? baseDubOptions
+    : [
+        {
+          id: defaultDubProvider,
+          label: `默认 (${defaultDubProvider})`,
+          description: "",
+          recommended: true,
+          requires_clean_vocals: false,
+        },
+        ...baseDubOptions,
+      ];
+  const selectedDubProvider = dubProvider || defaultDubProvider;
+  const activeDubOption = dubOptions.find((opt) => opt.id === selectedDubProvider);
 
   const handleSubmit = async (autoStart: boolean) => {
     const uri = sourceMode === "local" ? localPath.trim() : remoteUrl.trim();
@@ -189,7 +229,7 @@ export function NewProjectModal({
       erase_mode: eraseMode,
       glossary,
       translate_model: translateModel.trim() || null,
-      dub_provider: dubProvider || null,
+      dub_provider: dubProvider && dubProvider !== defaultDubProvider ? dubProvider : null,
       fetch_quality: fetchQuality,
       fetch_codec: fetchCodec,
       fetch_part: sourceMode === "remote" ? fetchPart : null,
@@ -218,10 +258,18 @@ export function NewProjectModal({
     }
   };
 
-  // Deduplicate available quality labels from sniff result
-  const qualityOptions = sniffResult
-    ? Array.from(new Set(sniffResult.video_streams.map((s) => s.quality_label)))
-    : [];
+  // Deduplicate available quality options by numeric quality_id (highest first)
+  const qualityOptions: Array<{ value: string; label: string }> = [];
+  if (sniffResult) {
+    const seenIds = new Set<number>();
+    const sorted = [...sniffResult.video_streams].sort((a, b) => b.quality_id - a.quality_id);
+    for (const s of sorted) {
+      if (!seenIds.has(s.quality_id)) {
+        seenIds.add(s.quality_id);
+        qualityOptions.push({ value: String(s.quality_id), label: s.quality_label });
+      }
+    }
+  }
 
   return (
     <div
@@ -543,9 +591,9 @@ export function NewProjectModal({
                         className="apple-input w-full rounded-xl px-2.5 py-1.5 text-[12.5px]"
                       >
                         <option value="best">最高可用画质</option>
-                        {qualityOptions.map((q) => (
-                          <option key={q} value={q}>
-                            {q}
+                        {qualityOptions.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
                           </option>
                         ))}
                       </select>
@@ -810,60 +858,80 @@ export function NewProjectModal({
             </button>
             {advancedOpen && (
               <div
-                className="grid grid-cols-1 gap-3 px-4 pt-1 pb-4 sm:grid-cols-3"
+                className="space-y-2.5 px-4 pt-2 pb-4"
                 style={{ borderTop: "1px solid var(--border-subtle)" }}
               >
-                <div>
-                  <label
-                    className="mb-1 block text-[11.5px]"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    字幕擦除画质档
-                  </label>
-                  <select
-                    value={eraseMode}
-                    onChange={(e) => setEraseMode(e.target.value as "fast" | "clean")}
-                    className="apple-input w-full rounded-xl px-2.5 py-1.5 text-[12.5px]"
-                  >
-                    <option value="fast">均衡快速 (LaMa MPS)</option>
-                    <option value="clean">影视洁净 (ProPainter MPS)</option>
-                  </select>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label
+                      className="mb-1 block text-[11.5px]"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      字幕擦除画质档
+                    </label>
+                    <select
+                      value={eraseMode}
+                      onChange={(e) => setEraseMode(e.target.value as "fast" | "clean")}
+                      className="apple-input w-full rounded-xl px-2.5 py-1.5 text-[12.5px]"
+                    >
+                      <option value="fast">均衡快速 (LaMa MPS)</option>
+                      <option value="clean">影视洁净 (ProPainter MPS)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      className="mb-1 block text-[11.5px]"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      配音引擎
+                    </label>
+                    <select
+                      value={selectedDubProvider}
+                      onChange={(e) => setDubProvider(e.target.value)}
+                      className="apple-input w-full rounded-xl px-2.5 py-1.5 text-[12.5px]"
+                    >
+                      {dubOptions.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      className="mb-1 block text-[11.5px]"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      翻译模型覆盖
+                    </label>
+                    <input
+                      type="text"
+                      value={translateModel}
+                      onChange={(e) => setTranslateModel(e.target.value)}
+                      placeholder={systemInfo?.defaults.translate_model ?? "deepseek-chat"}
+                      className="apple-input w-full rounded-xl px-2.5 py-1.5 text-[12.5px]"
+                    />
+                  </div>
                 </div>
-                <div>
-                  <label
-                    className="mb-1 block text-[11.5px]"
-                    style={{ color: "var(--text-secondary)" }}
+                {activeDubOption?.description && (
+                  <p
+                    className="text-[11.5px] leading-relaxed"
+                    style={{ color: "var(--text-tertiary)" }}
                   >
-                    配音引擎
-                  </label>
-                  <select
-                    value={dubProvider}
-                    onChange={(e) => setDubProvider(e.target.value)}
-                    className="apple-input w-full rounded-xl px-2.5 py-1.5 text-[12.5px]"
+                    配音说明：{activeDubOption.description}
+                  </p>
+                )}
+                {activeDubOption?.requires_clean_vocals && skipSeparate && (
+                  <div
+                    className="flex items-start gap-1.5 rounded-xl px-3 py-2 text-[11.5px] leading-relaxed"
+                    style={{ background: "var(--warning-soft)", color: "var(--warning)" }}
                   >
-                    <option value="">默认 ({systemInfo?.defaults.dub ?? "qwen3_mlx"})</option>
-                    {(systemInfo?.providers.dub ?? []).map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label
-                    className="mb-1 block text-[11.5px]"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    翻译模型覆盖
-                  </label>
-                  <input
-                    type="text"
-                    value={translateModel}
-                    onChange={(e) => setTranslateModel(e.target.value)}
-                    placeholder={systemInfo?.defaults.translate_model ?? "deepseek-chat"}
-                    className="apple-input w-full rounded-xl px-2.5 py-1.5 text-[12.5px]"
-                  />
-                </div>
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      已勾选「纯口播跳过分离」：若原声含底噪或配乐，ICL 模式容易在英文开头串入杂音，建议关闭跳过分离或改用「标准均衡」。
+                    </span>
+                  </div>
+                )}
               </div>
             )}
           </div>
