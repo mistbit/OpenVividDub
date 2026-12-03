@@ -42,6 +42,16 @@ interface GlossaryRow {
   tgt: string;
 }
 
+const LANGUAGE_OPTIONS = [
+  { value: "zh", label: "中文" },
+  { value: "en", label: "英文" },
+  { value: "ja", label: "日文" },
+  { value: "ko", label: "韩文" },
+  { value: "es", label: "西班牙语" },
+  { value: "fr", label: "法语" },
+  { value: "de", label: "德语" },
+] as const;
+
 const FALLBACK_DUB_OPTIONS: ProviderOption[] = [
   {
     id: "qwen3_mlx",
@@ -86,18 +96,31 @@ export function NewProjectModal({
   const [fetchCodec, setFetchCodec] = useState<"auto" | "avc" | "hevc" | "av1">("auto");
 
   // Pipeline configuration
+  const [sourceLang, setSourceLang] = useState("zh");
+  const [targetLang, setTargetLang] = useState("en");
   const [solution, setSolution] = useState<SolutionMode>("full");
+  const [burnSubtitles, setBurnSubtitles] = useState(false);
+  const [eraseHardsubs, setEraseHardsubs] = useState(true);
+  const [bilingual, setBilingual] = useState(false);
+  const [boxBackdrop, setBoxBackdrop] = useState(false);
   const [category, setCategory] = useState<ContentCategory>("knowledge");
   const [skipSeparate, setSkipSeparate] = useState(false);
   const [pauseAfterTranslate, setPauseAfterTranslate] = useState(true);
-  const [bilingual, setBilingual] = useState(false);
-  const [boxBackdrop, setBoxBackdrop] = useState(false);
+  const [diarize, setDiarize] = useState(true);
   const [glossaryRows, setGlossaryRows] = useState<GlossaryRow[]>([]);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [eraseMode, setEraseMode] = useState<"fast" | "clean">("fast");
   const [translateModel, setTranslateModel] = useState("");
   const [dubProvider, setDubProvider] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const handleSelectSolution = (next: SolutionMode) => {
+    setSolution(next);
+    setEraseHardsubs(next !== "dub");
+    if (next === "dub") {
+      setBurnSubtitles(false);
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -220,16 +243,23 @@ export function NewProjectModal({
 
     const config: Partial<ProjectConfig> = {
       solution,
+      source_lang: sourceLang,
+      target_lang: targetLang,
       category,
+      diarize,
       skip_separate: skipSeparate,
       pause_after_translate: pauseAfterTranslate,
+      erase_hardsubs: eraseHardsubs,
+      burn_subtitles: burnSubtitles,
       bilingual,
-      box_backdrop: boxBackdrop,
-      burn_subtitles: solution !== "dub",
+      box_backdrop: burnSubtitles ? boxBackdrop : false,
       erase_mode: eraseMode,
       glossary,
       translate_model: translateModel.trim() || null,
-      dub_provider: dubProvider && dubProvider !== defaultDubProvider ? dubProvider : null,
+      dub_provider:
+        solution !== "sub" && dubProvider && dubProvider !== defaultDubProvider
+          ? dubProvider
+          : null,
       fetch_quality: fetchQuality,
       fetch_codec: fetchCodec,
       fetch_part: sourceMode === "remote" ? fetchPart : null,
@@ -624,30 +654,75 @@ export function NewProjectModal({
             </div>
           )}
 
-          {/* Project Title */}
-          <div>
-            <label
-              className="mb-1.5 block text-[12.5px] font-medium"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              项目名称
-            </label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="留空将自动使用视频标题或文件名"
-              className="apple-input w-full rounded-xl px-3.5 py-2 text-[13.5px]"
-            />
+          {/* Project Title & Language Direction */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+            <div className="sm:col-span-7">
+              <label
+                className="mb-1.5 block text-[12.5px] font-medium"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                项目名称
+              </label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="留空将自动使用视频标题或文件名"
+                className="apple-input w-full rounded-xl px-3.5 py-2 text-[13.5px]"
+              />
+            </div>
+
+            <div className="sm:col-span-5">
+              <label
+                className="mb-1.5 block text-[12.5px] font-medium"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                语言方向
+              </label>
+              <div className="flex items-center gap-1.5">
+                <select
+                  aria-label="源语言"
+                  value={sourceLang}
+                  onChange={(e) => setSourceLang(e.target.value)}
+                  className="apple-input min-w-0 flex-1 rounded-xl px-2.5 py-2 text-[13px]"
+                >
+                  {LANGUAGE_OPTIONS.map((lang) => (
+                    <option key={lang.value} value={lang.value}>
+                      {lang.label}
+                    </option>
+                  ))}
+                </select>
+                <span className="shrink-0 text-[13px]" style={{ color: "var(--text-tertiary)" }}>
+                  →
+                </span>
+                <select
+                  aria-label="目标语言"
+                  value={targetLang}
+                  onChange={(e) => setTargetLang(e.target.value)}
+                  className="apple-input min-w-0 flex-1 rounded-xl px-2.5 py-2 text-[13px]"
+                >
+                  {LANGUAGE_OPTIONS.map((lang) => (
+                    <option key={lang.value} value={lang.value}>
+                      {lang.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {sourceLang === targetLang && (
+                <p className="mt-1 text-[11px]" style={{ color: "var(--warning)" }}>
+                  源语言与目标语言相同，请确认是否为预期设置
+                </p>
+              )}
+            </div>
           </div>
 
-          {/* Solution Selector Cards */}
+          {/* Solution Selector Cards (Quick Presets) */}
           <div>
             <label
               className="mb-2 block text-[12.5px] font-medium"
               style={{ color: "var(--text-secondary)" }}
             >
-              本地化方案
+              处理方案预设
             </label>
             <div className="grid grid-cols-3 gap-2.5">
               {(
@@ -655,17 +730,17 @@ export function NewProjectModal({
                   {
                     id: "full",
                     name: "全本地化",
-                    desc: "克隆配音 + 去硬字幕 + 压制新字幕",
+                    desc: "克隆配音 + 擦除原硬字幕 + 新字幕",
                   },
                   {
                     id: "dub",
                     name: "仅克隆配音",
-                    desc: "替换语音并保留原画面，不烧录字幕",
+                    desc: "替换语音、保留原画面 + 导出字幕",
                   },
                   {
                     id: "sub",
                     name: "仅字幕翻译",
-                    desc: "保留原声，擦除中文硬字幕并压新字幕",
+                    desc: "保留原声，擦除原硬字幕 + 新字幕",
                   },
                 ] as const
               ).map((item) => {
@@ -674,7 +749,7 @@ export function NewProjectModal({
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setSolution(item.id)}
+                    onClick={() => handleSelectSolution(item.id)}
                     className="cursor-pointer rounded-2xl p-3 text-left transition"
                     style={{
                       background: active ? "var(--accent-soft)" : "var(--bg-canvas)",
@@ -704,7 +779,89 @@ export function NewProjectModal({
             </div>
           </div>
 
-          {/* Genre & Quick Switches */}
+          {/* Subtitle & Video Output */}
+          <div
+            className="space-y-3 rounded-2xl p-4"
+            style={{ background: "var(--bg-canvas)", border: "1px solid var(--border-subtle)" }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-[13px] font-semibold">字幕与画面输出</div>
+                <p className="mt-0.5 text-[11.5px]" style={{ color: "var(--text-secondary)" }}>
+                  {burnSubtitles
+                    ? "将排版后的 ASS 字幕烧录进画面，并同步导出 .srt / .ass 字幕文件"
+                    : "不压入画面、视频流无损直通，仅独立输出 .srt / .ass 字幕文件"}
+                </p>
+              </div>
+              <SegmentedControl
+                size="sm"
+                value={burnSubtitles ? "burn" : "external"}
+                onChange={(val) => setBurnSubtitles(val === "burn")}
+                options={[
+                  { value: "external", label: "仅外挂字幕" },
+                  { value: "burn", label: "烧录硬字幕" },
+                ]}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {(
+                [
+                  {
+                    key: "erase",
+                    checked: eraseHardsubs,
+                    disabled: false,
+                    set: setEraseHardsubs,
+                    label: "擦除原硬字幕",
+                    hint: "无硬字幕原片可关闭提速",
+                  },
+                  {
+                    key: "bilingual",
+                    checked: bilingual,
+                    disabled: false,
+                    set: setBilingual,
+                    label: "双语字幕",
+                    hint: "主行译文 + 次行原文对照",
+                  },
+                  {
+                    key: "backdrop",
+                    checked: burnSubtitles && boxBackdrop,
+                    disabled: !burnSubtitles,
+                    set: setBoxBackdrop,
+                    label: "半透明底框",
+                    hint: burnSubtitles ? "复杂画面提升可读性" : "仅烧录硬字幕时生效",
+                  },
+                ] as const
+              ).map((sw) => (
+                <label
+                  key={sw.key}
+                  className={`flex flex-col gap-0.5 rounded-xl px-3 py-2 transition select-none ${
+                    sw.disabled ? "cursor-not-allowed opacity-55" : "cursor-pointer"
+                  }`}
+                  style={{
+                    background: sw.checked ? "var(--accent-soft)" : "var(--bg-surface)",
+                    border: `1px solid ${sw.checked ? "var(--accent)" : "var(--border-subtle)"}`,
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[12px] font-medium">{sw.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={sw.checked}
+                      disabled={sw.disabled}
+                      onChange={(e) => sw.set(e.target.checked)}
+                      className="accent-[var(--accent)]"
+                    />
+                  </div>
+                  <span className="truncate text-[11px]" style={{ color: "var(--text-tertiary)" }}>
+                    {sw.hint}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          {/* Genre & Workflow Switches */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label
@@ -731,7 +888,7 @@ export function NewProjectModal({
                 className="block text-[12.5px] font-medium"
                 style={{ color: "var(--text-secondary)" }}
               >
-                工作流选项
+                处理流程
               </label>
               <div className="grid grid-cols-2 gap-2">
                 {(
@@ -746,16 +903,6 @@ export function NewProjectModal({
                       set: setSkipSeparate,
                       label: "纯口播跳过分离",
                     },
-                    {
-                      checked: bilingual,
-                      set: setBilingual,
-                      label: "中英双语字幕",
-                    },
-                    {
-                      checked: boxBackdrop,
-                      set: setBoxBackdrop,
-                      label: "字幕半透明底框",
-                    },
                   ] as const
                 ).map((sw) => (
                   <label
@@ -763,7 +910,7 @@ export function NewProjectModal({
                     className="flex cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1.5 text-[12px] transition select-none"
                     style={{
                       background: sw.checked ? "var(--accent-soft)" : "var(--bg-canvas)",
-                      border: "1px solid var(--border-subtle)",
+                      border: `1px solid ${sw.checked ? "var(--accent)" : "var(--border-subtle)"}`,
                     }}
                   >
                     <input
@@ -810,7 +957,7 @@ export function NewProjectModal({
                           rows.map((r, i) => (i === idx ? { ...r, src: e.target.value } : r)),
                         )
                       }
-                      placeholder="中文原词（如 享界V8）"
+                      placeholder="原词（如 享界V8）"
                       className="apple-input flex-1 rounded-xl px-3 py-1.5 text-[12.5px]"
                     />
                     <span style={{ color: "var(--text-tertiary)" }}>→</span>
@@ -849,7 +996,7 @@ export function NewProjectModal({
               className="flex w-full cursor-pointer items-center justify-between px-4 py-2.5 text-[12.5px] font-medium"
               style={{ color: "var(--text-secondary)" }}
             >
-              <span>高级引擎选项（默认采用本地 MLX 最优配置）</span>
+              <span>高级选项（默认采用本地最优配置）</span>
               {advancedOpen ? (
                 <ChevronUp className="h-4 w-4" />
               ) : (
@@ -858,43 +1005,45 @@ export function NewProjectModal({
             </button>
             {advancedOpen && (
               <div
-                className="space-y-2.5 px-4 pt-2 pb-4"
+                className="space-y-3 px-4 pt-2.5 pb-4"
                 style={{ borderTop: "1px solid var(--border-subtle)" }}
               >
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div>
+                  <div className={solution === "sub" ? "opacity-55" : ""}>
                     <label
                       className="mb-1 block text-[11.5px]"
                       style={{ color: "var(--text-secondary)" }}
                     >
-                      字幕擦除画质档
-                    </label>
-                    <select
-                      value={eraseMode}
-                      onChange={(e) => setEraseMode(e.target.value as "fast" | "clean")}
-                      className="apple-input w-full rounded-xl px-2.5 py-1.5 text-[12.5px]"
-                    >
-                      <option value="fast">均衡快速 (LaMa MPS)</option>
-                      <option value="clean">影视洁净 (ProPainter MPS)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label
-                      className="mb-1 block text-[11.5px]"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      配音引擎
+                      配音引擎{solution === "sub" ? "（仅字幕模式不适用）" : ""}
                     </label>
                     <select
                       value={selectedDubProvider}
+                      disabled={solution === "sub"}
                       onChange={(e) => setDubProvider(e.target.value)}
-                      className="apple-input w-full rounded-xl px-2.5 py-1.5 text-[12.5px]"
+                      className="apple-input w-full rounded-xl px-2.5 py-1.5 text-[12.5px] disabled:cursor-not-allowed"
                     >
                       {dubOptions.map((opt) => (
                         <option key={opt.id} value={opt.id}>
                           {opt.label}
                         </option>
                       ))}
+                    </select>
+                  </div>
+                  <div className={!eraseHardsubs ? "opacity-55" : ""}>
+                    <label
+                      className="mb-1 block text-[11.5px]"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      擦除画质档{!eraseHardsubs ? "（未开启擦除）" : ""}
+                    </label>
+                    <select
+                      value={eraseMode}
+                      disabled={!eraseHardsubs}
+                      onChange={(e) => setEraseMode(e.target.value as "fast" | "clean")}
+                      className="apple-input w-full rounded-xl px-2.5 py-1.5 text-[12.5px] disabled:cursor-not-allowed"
+                    >
+                      <option value="fast">均衡快速 (LaMa MPS)</option>
+                      <option value="clean">影视洁净 (ProPainter MPS)</option>
                     </select>
                   </div>
                   <div>
@@ -913,7 +1062,29 @@ export function NewProjectModal({
                     />
                   </div>
                 </div>
-                {activeDubOption?.description && (
+
+                <label
+                  className="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 transition select-none"
+                  style={{
+                    background: "var(--bg-surface)",
+                    border: "1px solid var(--border-subtle)",
+                  }}
+                >
+                  <div>
+                    <div className="text-[12px] font-medium">多说话人识别（声纹聚类）</div>
+                    <div className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>
+                      单人口播可关闭以提速，避免单人被误拆成多个说话人导致音色漂移
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={diarize}
+                    onChange={(e) => setDiarize(e.target.checked)}
+                    className="accent-[var(--accent)]"
+                  />
+                </label>
+
+                {solution !== "sub" && activeDubOption?.description && (
                   <p
                     className="text-[11.5px] leading-relaxed"
                     style={{ color: "var(--text-tertiary)" }}
@@ -921,14 +1092,14 @@ export function NewProjectModal({
                     配音说明：{activeDubOption.description}
                   </p>
                 )}
-                {activeDubOption?.requires_clean_vocals && skipSeparate && (
+                {solution !== "sub" && activeDubOption?.requires_clean_vocals && skipSeparate && (
                   <div
                     className="flex items-start gap-1.5 rounded-xl px-3 py-2 text-[11.5px] leading-relaxed"
                     style={{ background: "var(--warning-soft)", color: "var(--warning)" }}
                   >
                     <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                     <span>
-                      已勾选「纯口播跳过分离」：若原声含底噪或配乐，ICL 模式容易在英文开头串入杂音，建议关闭跳过分离或改用「标准均衡」。
+                      已勾选「纯口播跳过分离」：若原声含底噪或配乐，ICL 模式容易在译文开头串入杂音，建议关闭跳过分离或改用「标准均衡」。
                     </span>
                   </div>
                 )}

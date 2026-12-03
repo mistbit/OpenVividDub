@@ -116,6 +116,7 @@ class ProjectStore:
 
         pipe_res = _load_json(pdir / "pipeline_result.json", PipelineResult)
         ingest_res = _load_json(pdir / "01_ingest" / "ingest_result.json", IngestResult)
+        render_res = _load_json(pdir / "08_render" / "render_result.json", RenderResult)
         tl_doc = self._find_translation_doc(pdir, "en")
 
         source_uri = ""
@@ -141,6 +142,11 @@ class ProjectStore:
             solution=pipe_res.solution if pipe_res else "full",
             source_lang=tl_doc.source_lang if tl_doc else "zh",
             target_lang=tl_doc.target_lang if tl_doc else "en",
+            burn_subtitles=(
+                render_res.burned_subtitles
+                if render_res is not None and render_res.burned_subtitles is not None
+                else False
+            ),
             glossary=dict(tl_doc.glossary) if tl_doc else {},
             pause_after_translate=False,
         )
@@ -693,6 +699,11 @@ class ProjectStore:
             bilingual=meta.config.bilingual,
             box_backdrop=meta.config.box_backdrop,
             burn_subtitles=meta.config.burn_subtitles,
+            rendered_burn_subtitles=(
+                render_res.burned_subtitles
+                if render_res is not None and render_res.burned_subtitles is not None
+                else (meta.config.burn_subtitles if render_res is not None else None)
+            ),
             video_bitrate=meta.config.video_bitrate,
             media_tracks=self.get_media_tracks(meta, pdir),
         )

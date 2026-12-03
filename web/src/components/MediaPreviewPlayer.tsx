@@ -33,6 +33,7 @@ interface MediaPreviewPlayerProps {
   subtitleStyle: SubtitleStyle;
   bilingual: boolean;
   boxBackdrop: boolean;
+  finalVideoHasBurnedSubs?: boolean;
   width?: number | null;
   height?: number | null;
   currentTime: number;
@@ -47,6 +48,7 @@ export const MediaPreviewPlayer = forwardRef<MediaPreviewHandle, MediaPreviewPla
       subtitleStyle,
       bilingual,
       boxBackdrop,
+      finalVideoHasBurnedSubs = false,
       width,
       height,
       currentTime,
@@ -66,10 +68,19 @@ export const MediaPreviewPlayer = forwardRef<MediaPreviewHandle, MediaPreviewPla
 
     const [videoTrack, setVideoTrack] = useState<VideoTrackKey>(defaultVideoTrack);
     const [audioTrack, setAudioTrack] = useState<AudioTrackKey>("embedded");
-    const [showSubOverlay, setShowSubOverlay] = useState(defaultVideoTrack !== "final");
+    const [showSubOverlay, setShowSubOverlay] = useState(
+      defaultVideoTrack !== "final" || !finalVideoHasBurnedSubs,
+    );
     const [isPlaying, setIsPlaying] = useState(false);
     const [duration, setDuration] = useState(0);
     const [muted, setMuted] = useState(false);
+
+    // Sync subtitle overlay visibility when final video burn mode changes
+    useEffect(() => {
+      if (videoTrack === "final") {
+        setShowSubOverlay(!finalVideoHasBurnedSubs);
+      }
+    }, [finalVideoHasBurnedSubs, videoTrack]);
 
     // Keep track selection valid when artifacts appear/change
     useEffect(() => {
@@ -158,9 +169,9 @@ export const MediaPreviewPlayer = forwardRef<MediaPreviewHandle, MediaPreviewPla
         pendingSeekRef.current = { time: v.currentTime, play: !v.paused };
       }
       setVideoTrack(next);
-      // Avoid double subtitles on burned final video unless user explicitly turns overlay on
+      // Avoid double subtitles on burned final video; keep overlay on external-sub final video
       if (next === "final") {
-        setShowSubOverlay(false);
+        setShowSubOverlay(!finalVideoHasBurnedSubs);
       } else {
         setShowSubOverlay(true);
       }

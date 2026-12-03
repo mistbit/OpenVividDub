@@ -167,6 +167,7 @@ export interface ReviewPayload {
   bilingual: boolean;
   box_backdrop: boolean;
   burn_subtitles: boolean;
+  rendered_burn_subtitles?: boolean | null;
   video_bitrate: string | null;
   media_tracks: MediaTracksInfo;
 }

@@ -308,7 +308,17 @@ def inspect_pipeline_stages(
             if render_res is not None:
                 status = "completed"
                 elapsed = render_res.elapsed_sec
-                summary = f"{render_res.width}×{render_res.height} · {render_res.duration_sec:.1f}s"
+                sub_mode_tag = (
+                    " · 硬字幕"
+                    if render_res.burned_subtitles is True
+                    else " · 外挂字幕"
+                    if render_res.burned_subtitles is False
+                    else ""
+                )
+                summary = (
+                    f"{render_res.width}×{render_res.height} · "
+                    f"{render_res.duration_sec:.1f}s{sub_mode_tag}"
+                )
                 cand_paths = (
                     render_res.output_video_path,
                     render_res.srt_path,
@@ -349,6 +359,7 @@ def run_pipeline(
     diarize: bool = True,
     bilingual: bool = False,
     box_backdrop: bool = False,
+    burn_subtitles: bool = False,
     erase_hardsubs: bool | None = None,
     skip_separate: bool = False,
     resume: bool = False,
@@ -708,8 +719,8 @@ def run_pipeline(
         if stop_after == "07b_erase":
             return _finish_paused("07b_erase")
 
-    # Step 08: Adaptive ASS/SRT generation + VideoToolbox/x264 final render
-    burn_subs = solution in {"full", "sub"}
+    # Step 08: Adaptive ASS/SRT generation + VideoToolbox/x264 final render (or lossless copy)
+    burn_subs = bool(burn_subtitles)
     style = (
         subtitle_style.model_copy(update={"bilingual": bilingual})
         if subtitle_style is not None
@@ -717,7 +728,13 @@ def run_pipeline(
     )
     _emit(
         progress_callback,
-        {"type": "stage_started", "stage": "08_render", "message": "正在排版字幕并编码输出成片…"},
+        {
+            "type": "stage_started",
+            "stage": "08_render",
+            "message": (
+                "正在排版字幕并烧录压制成片…" if burn_subs else "正在生成外挂字幕并封装成片…"
+            ),
+        },
     )
     src_vbitrate = ingest_res.media_info.video.bitrate_bps if ingest_res.media_info.video else None
     render_res: RenderResult = render(

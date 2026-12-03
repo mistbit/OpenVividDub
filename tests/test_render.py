@@ -147,7 +147,40 @@ def test_render_burns_ass_and_muxes_dubbed_audio_with_av_sync(tmp_path: Path) ->
     assert Path(res.output_video_path).exists()
     assert res.srt_path is not None and Path(res.srt_path).exists()
     assert res.ass_path is not None and Path(res.ass_path).exists()
+    assert res.burned_subtitles is True
     assert res.width == 640 and res.height == 360
+
+    ev = verify_render(res, expected_width=640, expected_height=360, max_av_drift_ms=60.0)
+    assert ev.status == CheckStatus.PASS
+
+
+def test_render_defaults_to_external_subtitles_without_burning(tmp_path: Path) -> None:
+    vid = create_synthetic_video(tmp_path / "src.mp4", duration_sec=2.5, width=640, height=360)
+    aligned = AlignedDoc(
+        source_lang="zh",
+        target_lang="en",
+        segments=[
+            AlignedSegment(
+                segment_id="seg_0001",
+                speaker_id="SPEAKER_00",
+                start_sec=0.2,
+                end_sec=2.0,
+                source_text="默认仅导出外挂字幕文件。",
+                translated_text="Export external subtitle files by default.",
+            )
+        ],
+    )
+
+    res = render(
+        vid,
+        tmp_path / "08_render_ext",
+        aligned_doc=aligned,
+        prefer_hardware_encoder=False,
+    )
+    assert Path(res.output_video_path).exists()
+    assert res.srt_path is not None and Path(res.srt_path).exists()
+    assert res.ass_path is not None and Path(res.ass_path).exists()
+    assert res.burned_subtitles is False
 
     ev = verify_render(res, expected_width=640, expected_height=360, max_av_drift_ms=60.0)
     assert ev.status == CheckStatus.PASS

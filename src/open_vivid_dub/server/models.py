@@ -30,7 +30,7 @@ class ProjectConfig(BaseModel):
     diarize: bool = True
     bilingual: bool = False
     box_backdrop: bool = False
-    burn_subtitles: bool = True
+    burn_subtitles: bool = False
     skip_separate: bool = False
     pause_after_translate: bool = True
     erase_hardsubs: bool | None = None
@@ -179,7 +179,8 @@ class ReviewPayload(BaseModel):
     subtitle_style: SubtitleStyle = Field(default_factory=SubtitleStyle)
     bilingual: bool = False
     box_backdrop: bool = False
-    burn_subtitles: bool = True
+    burn_subtitles: bool = False
+    rendered_burn_subtitles: bool | None = None
     video_bitrate: str | None = None
     media_tracks: MediaTracksInfo = Field(default_factory=MediaTracksInfo)
 

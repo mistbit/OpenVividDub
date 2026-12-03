@@ -41,7 +41,7 @@ export function StudioPage({ projectId }: StudioPageProps) {
   const [styleDraft, setStyleDraft] = useState<SubtitleStyle | null>(null);
   const [bilingualDraft, setBilingualDraft] = useState<boolean>(false);
   const [boxBackdropDraft, setBoxBackdropDraft] = useState<boolean>(false);
-  const [burnDraft, setBurnDraft] = useState<boolean>(true);
+  const [burnDraft, setBurnDraft] = useState<boolean>(false);
   const [bitrateDraft, setBitrateDraft] = useState<string>("");
   const [savingRender, setSavingRender] = useState(false);
 
@@ -196,7 +196,7 @@ export function StudioPage({ projectId }: StudioPageProps) {
     try {
       await api.patchRenderSettings(projectId, {
         bilingual: bilingualDraft,
-        box_backdrop: boxBackdropDraft,
+        box_backdrop: burnDraft ? boxBackdropDraft : false,
         burn_subtitles: burnDraft,
         video_bitrate: bitrateDraft,
         subtitle_style: styleDraft,
@@ -377,7 +377,8 @@ export function StudioPage({ projectId }: StudioPageProps) {
             segments={review?.segments ?? []}
             subtitleStyle={activeStyle}
             bilingual={bilingualDraft}
-            boxBackdrop={boxBackdropDraft}
+            boxBackdrop={burnDraft && boxBackdropDraft}
+            finalVideoHasBurnedSubs={Boolean(review?.rendered_burn_subtitles)}
             width={detail.width}
             height={detail.height}
             currentTime={currentTime}
@@ -453,6 +454,7 @@ export function StudioPage({ projectId }: StudioPageProps) {
               finalVideoPath={
                 detail.stages.find((s) => s.stage_id === "08_render")?.artifact_paths[0] ?? null
               }
+              srtPath={review?.media_tracks.srt_path ?? detail.media_tracks.srt_path ?? null}
               isBusy={isBusy}
               saving={savingRender}
               onChange={(patch) => {
@@ -468,6 +470,10 @@ export function StudioPage({ projectId }: StudioPageProps) {
                   detail.stages.find((s) => s.stage_id === "08_render")?.artifact_paths[0] ??
                   detail.dir_path;
                 void api.revealPath(p);
+              }}
+              onRevealSrt={() => {
+                const srt = review?.media_tracks.srt_path ?? detail.media_tracks.srt_path;
+                if (srt) void api.revealPath(srt);
               }}
             />
           )}

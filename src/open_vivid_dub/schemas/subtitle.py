@@ -88,6 +88,7 @@ class RenderResult(BaseModel):
     output_video_path: str
     srt_path: str | None = None
     ass_path: str | None = None
+    burned_subtitles: bool | None = None
     width: int = Field(gt=0)
     height: int = Field(gt=0)
     duration_sec: float = Field(ge=0)

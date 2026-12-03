@@ -968,8 +968,11 @@ def render_cmd(
     ] = False,
     burn_subtitles: Annotated[
         bool,
-        typer.Option("--burn/--no-burn", help="Burn ASS subtitles into video frames."),
-    ] = True,
+        typer.Option(
+            "--burn/--no-burn",
+            help="Burn ASS subtitles into frames (default: --no-burn, external SRT/ASS only).",
+        ),
+    ] = False,
     box_backdrop: Annotated[
         bool,
         typer.Option("--box-backdrop/--no-box-backdrop", help="Use dark translucent subtitle box."),
@@ -1102,12 +1105,26 @@ def run_pipeline_cmd(
     ] = "knowledge",
     bilingual: Annotated[
         bool,
-        typer.Option("--bilingual/--monolingual", help="Burn bilingual subtitles."),
+        typer.Option("--bilingual/--monolingual", help="Render bilingual target+source subtitles."),
+    ] = False,
+    burn_subtitles: Annotated[
+        bool,
+        typer.Option(
+            "--burn/--no-burn",
+            help="Burn ASS subtitles into frames (default: --no-burn, external SRT/ASS only).",
+        ),
     ] = False,
     box_backdrop: Annotated[
         bool,
         typer.Option("--box-backdrop/--no-box-backdrop", help="Use translucent box behind subs."),
     ] = False,
+    erase_hardsubs: Annotated[
+        bool | None,
+        typer.Option(
+            "--erase-hardsubs/--no-erase-hardsubs",
+            help="Override original hard-subtitle erasure (default: auto by solution).",
+        ),
+    ] = None,
     diarize: Annotated[
         bool,
         typer.Option("--diarize/--no-diarize", help="Enable multi-speaker diarization."),
@@ -1189,6 +1206,8 @@ def run_pipeline_cmd(
         diarize=diarize,
         bilingual=bilingual,
         box_backdrop=box_backdrop,
+        burn_subtitles=burn_subtitles,
+        erase_hardsubs=erase_hardsubs,
         skip_separate=skip_separate,
         resume=resume,
         video_bitrate=bitrate,
@@ -1197,8 +1216,10 @@ def run_pipeline_cmd(
         erase_mode=emode,  # type: ignore[arg-type]
         progress_callback=_cli_progress,
     )
+    sub_line = f"  Subtitles: {res.srt_path}\n" if res.srt_path else ""
     console.print(
         f"[bold green]Pipeline complete ({res.solution})[/bold green] -> {res.final_video_path}\n"
+        f"{sub_line}"
         f"  Steps: {' -> '.join(res.steps_executed)}\n"
         f"  Elapsed: {res.total_elapsed_sec:.2f}s | Est. API Cost: ¥{res.estimated_cost_cny:.4f}"
     )

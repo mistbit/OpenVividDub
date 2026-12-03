@@ -214,3 +214,90 @@ def test_server_create_project_and_worker_subprocess_execution(tmp_path: Path) -
         assert stage_map["02_separate"] == "skipped"
         assert detail["media_tracks"]["source_video"] is not None
         assert detail["media_tracks"]["vocals"] is not None
+
+
+def test_server_project_config_defaults_and_rerender_subtitle_modes(tmp_path: Path) -> None:
+    _seed_review_project(tmp_path, "sub_mode_proj")
+    app = create_app(work_dir=tmp_path, serve_static=False)
+
+    with TestClient(app) as client:
+        # New project defaults to external subtitles and respects explicit config overrides
+        src = create_synthetic_video(
+            tmp_path / "clean.mp4", width=320, height=180, duration_sec=1.0
+        )
+        created = client.post(
+            "/api/projects",
+            json={
+                "title": "Custom Config Project",
+                "source_type": "local",
+                "source_uri": str(src),
+                "auto_start": False,
+                "config": {
+                    "solution": "full",
+                    "source_lang": "zh",
+                    "target_lang": "ja",
+                    "erase_hardsubs": False,
+                    "diarize": False,
+                },
+            },
+        )
+        assert created.status_code == 200
+        cdata = created.json()
+        assert cdata["config"]["burn_subtitles"] is False
+        assert cdata["config"]["erase_hardsubs"] is False
+        assert cdata["config"]["diarize"] is False
+        assert cdata["config"]["target_lang"] == "ja"
+        stage_map = {s["stage_id"]: s["status"] for s in cdata["stages"]}
+        assert stage_map["07a_detect_subs"] == "skipped"
+        assert stage_map["07b_erase"] == "skipped"
+
+        # Seeded project rerender with default external subtitles (burn_subtitles=False)
+        rev0 = client.get("/api/projects/sub_mode_proj/review").json()
+        assert rev0["burn_subtitles"] is False
+        assert rev0["rendered_burn_subtitles"] is None
+
+        job_ext = client.post("/api/projects/sub_mode_proj/jobs", json={"kind": "rerender"})
+        assert job_ext.status_code == 200
+        jid = job_ext.json()["job_id"]
+        deadline = time.time() + 25.0
+        final_job = None
+        while time.time() < deadline:
+            jr = client.get(f"/api/jobs/{jid}").json()
+            if jr["status"] in {"completed", "failed", "cancelled"}:
+                final_job = jr
+                break
+            time.sleep(0.2)
+        assert final_job is not None and final_job["status"] == "completed", final_job
+
+        rev1 = client.get("/api/projects/sub_mode_proj/review").json()
+        assert rev1["has_render"] is True
+        assert rev1["burn_subtitles"] is False
+        assert rev1["rendered_burn_subtitles"] is False
+        assert rev1["media_tracks"]["srt_path"] is not None
+        assert Path(rev1["media_tracks"]["srt_path"]).is_file()
+
+        # Switch to burned subtitles and rerender
+        patched = client.patch(
+            "/api/projects/sub_mode_proj/render-settings",
+            json={"burn_subtitles": True, "box_backdrop": True},
+        )
+        assert patched.status_code == 200
+        assert patched.json()["burn_subtitles"] is True
+        assert patched.json()["rendered_burn_subtitles"] is False
+
+        job_burn = client.post("/api/projects/sub_mode_proj/jobs", json={"kind": "rerender"})
+        assert job_burn.status_code == 200
+        jid2 = job_burn.json()["job_id"]
+        deadline = time.time() + 25.0
+        final_job2 = None
+        while time.time() < deadline:
+            jr = client.get(f"/api/jobs/{jid2}").json()
+            if jr["status"] in {"completed", "failed", "cancelled"}:
+                final_job2 = jr
+                break
+            time.sleep(0.2)
+        assert final_job2 is not None and final_job2["status"] == "completed", final_job2
+
+        rev2 = client.get("/api/projects/sub_mode_proj/review").json()
+        assert rev2["burn_subtitles"] is True
+        assert rev2["rendered_burn_subtitles"] is True

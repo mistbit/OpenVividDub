@@ -142,13 +142,15 @@ def _run_render_stage(meta: ProjectMeta, pdir: Path) -> Any:
         else tl_doc
     )
 
-    burn_subs = cfg.burn_subtitles and cfg.solution in {"full", "sub"}
+    burn_subs = bool(cfg.burn_subtitles)
     style = cfg.subtitle_style.model_copy(update={"bilingual": cfg.bilingual})
     emit(
         {
             "type": "stage_started",
             "stage": "08_render",
-            "message": "正在生成新字幕并编码渲染成片…",
+            "message": (
+                "正在排版字幕并烧录压制成片…" if burn_subs else "正在生成外挂字幕并封装成片…"
+            ),
         }
     )
     src_vbitrate = (
@@ -238,6 +240,7 @@ def execute_job(spec: dict[str, Any]) -> None:
             diarize=cfg.diarize,
             bilingual=cfg.bilingual,
             box_backdrop=cfg.box_backdrop,
+            burn_subtitles=cfg.burn_subtitles,
             erase_hardsubs=cfg.erase_hardsubs,
             skip_separate=cfg.skip_separate,
             resume=bool(params.get("resume", True)),
