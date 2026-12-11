@@ -11,31 +11,25 @@ from typing import Any, Literal
 
 import numpy as np
 
+from open_vivid_dub.lang import validate_supported_lang
 from open_vivid_dub.providers.base import BaseDubber, ProviderRegistry
 from open_vivid_dub.schemas import DubManifest, DubSegment, SpeakerRef, TranslatedDoc
 
 DEFAULT_QWEN3_TTS_MODEL = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"
 DEFAULT_QWEN3_TTS_SMALL_MODEL = "mlx-community/Qwen3-TTS-12Hz-0.6B-Base-8bit"
-DEFAULT_CHATTERBOX_MODEL = "mlx-community/chatterbox-turbo-8bit"
 
 _QWEN3_LANG_MAP: dict[str, str] = {
     "en": "english",
     "zh": "chinese",
-    "ja": "japanese",
-    "ko": "korean",
-    "es": "spanish",
-    "fr": "french",
-    "de": "german",
-    "pt": "portuguese",
-    "ru": "russian",
-    "it": "italian",
 }
 
 
 def resolve_qwen3_language(lang_code: str) -> str:
-    """Map ISO-639-1 language code to Qwen3-TTS full language name."""
-    low = (lang_code or "auto").strip().lower()
-    return _QWEN3_LANG_MAP.get(low, low)
+    """Map ISO-639-1 or regional language code to Qwen3-TTS full language name."""
+    norm = validate_supported_lang(lang_code, default="auto", allow_auto=True)
+    if norm == "auto":
+        return "auto"
+    return _QWEN3_LANG_MAP[norm]
 
 
 def trim_and_normalize_waveform(
@@ -368,6 +362,7 @@ class Qwen3MLXDubber(_BaseMLXDubber):
         emotion: str | None,
         attempt: int,
     ) -> tuple[np.ndarray, int]:
+        qwen_lang = resolve_qwen3_language(target_lang)
         model = self._ensure_model()
         sr = int(getattr(model, "sample_rate", 24000))
         ref_wav = (
@@ -388,7 +383,7 @@ class Qwen3MLXDubber(_BaseMLXDubber):
 
         gen = model.generate(
             text=text,
-            lang_code=resolve_qwen3_language(target_lang),
+            lang_code=qwen_lang,
             ref_audio=ref_wav,
             ref_text=ref_text,
             temperature=temp,
@@ -398,71 +393,6 @@ class Qwen3MLXDubber(_BaseMLXDubber):
             verbose=False,
         )
         return _concat_generation_chunks(gen)
-
-
-class ChatterboxMLXDubber(_BaseMLXDubber):
-    """Local Apple Silicon MLX Chatterbox-Turbo zero-shot expressive English voice cloner."""
-
-    def __init__(
-        self,
-        *,
-        provider_name: str = "chatterbox_mlx",
-        model_id: str = DEFAULT_CHATTERBOX_MODEL,
-        max_ref_sec: float = 12.0,
-        max_retries: int = 2,
-        synth_fn: Any | None = None,
-    ) -> None:
-        super().__init__(
-            provider_name=provider_name,
-            model_id=model_id,
-            max_retries=max_retries,
-            synth_fn=synth_fn,
-        )
-        self.max_ref_sec = max_ref_sec
-        self._active_ref_key: str | None = None
-
-    def _synthesize_once(
-        self,
-        text: str,
-        *,
-        target_lang: str,
-        target_duration_sec: float,
-        speaker_ref: SpeakerRef | None,
-        emotion: str | None,
-        attempt: int,
-    ) -> tuple[np.ndarray, int]:
-        model = self._ensure_model()
-        sr = int(getattr(model, "sample_rate", 24000))
-        ref_path = (
-            speaker_ref.audio_path
-            if speaker_ref is not None and Path(speaker_ref.audio_path).exists()
-            else None
-        )
-        if ref_path is None:
-            raise RuntimeError("ChatterboxMLXDubber requires a valid speaker reference WAV.")
-
-        # Re-prepare conditionals only when speaker switches
-        pass_ref: str | None = None
-        if ref_path != self._active_ref_key:
-            pass_ref = ref_path
-            self._active_ref_key = ref_path
-
-        # Chatterbox-Turbo 25Hz codec: 25 tokens/sec.
-        max_tokens = min(800, max(120, int(target_duration_sec * 25 * 2.4)))
-        temp = max(0.45, 0.75 - 0.15 * attempt)
-        rep_pen = 1.20 + 0.15 * attempt
-
-        gen = model.generate(
-            text=text,
-            ref_audio=pass_ref,
-            temperature=temp,
-            repetition_penalty=rep_pen,
-            max_tokens=max_tokens,
-            split_pattern=None,
-            norm_loudness=True,
-        )
-        audio, out_sr = _concat_generation_chunks(gen)
-        return audio, out_sr or sr
 
 
 DUBBER_REGISTRY: ProviderRegistry[BaseDubber] = ProviderRegistry("dubber")
@@ -493,14 +423,6 @@ DUBBER_REGISTRY.register(
         **kw,
     ),
 )
-DUBBER_REGISTRY.register(
-    "chatterbox_mlx",
-    lambda **kw: ChatterboxMLXDubber(
-        provider_name="chatterbox_mlx",
-        model_id=str(kw.pop("model_id", DEFAULT_CHATTERBOX_MODEL)),
-        **kw,
-    ),
-)
 
 
 @dataclass(frozen=True)
@@ -522,7 +444,7 @@ DUBBER_METADATA: dict[str, DubberMetadata] = {
         label="标准均衡 (Qwen3 · 推荐)",
         description=(
             "Qwen3-TTS 1.7B (x-vector) · 默认推荐："
-            "英文发音自然、稳定抗底噪，适配绝大多数视频。"
+            "中英双语发音自然、稳定抗底噪，支持跨语种音色克隆，适配绝大多数视频。"
         ),
         recommended=True,
         ui_visible=True,
@@ -552,15 +474,6 @@ DUBBER_METADATA: dict[str, DubberMetadata] = {
         ui_visible=False,
         requires_clean_vocals=False,
         sort_order=30,
-    ),
-    "chatterbox_mlx": DubberMetadata(
-        id="chatterbox_mlx",
-        label="Chatterbox Turbo（已淘汰）",
-        description="已淘汰实验引擎：中→英跨语种音色相似度偏低且发音易抖动。",
-        recommended=False,
-        ui_visible=False,
-        requires_clean_vocals=False,
-        sort_order=90,
     ),
 }
 

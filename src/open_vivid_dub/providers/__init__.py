@@ -11,10 +11,8 @@ from open_vivid_dub.providers.base import (
     ProviderRegistry,
 )
 from open_vivid_dub.providers.dubbers import (
-    DEFAULT_CHATTERBOX_MODEL,
     DEFAULT_QWEN3_TTS_MODEL,
     DUBBER_REGISTRY,
-    ChatterboxMLXDubber,
     Qwen3MLXDubber,
 )
 from open_vivid_dub.providers.erase_neural import (
@@ -49,7 +47,6 @@ from open_vivid_dub.providers.translators import (
 )
 
 __all__ = [
-    "DEFAULT_CHATTERBOX_MODEL",
     "DEFAULT_MODEL_FILES",
     "DEFAULT_QWEN3_TTS_MODEL",
     "DEFAULT_WHISPER_REPOS",
@@ -69,7 +66,6 @@ __all__ = [
     "BaseTranslator",
     "BaseVideoFetcher",
     "BilibiliFetcher",
-    "ChatterboxMLXDubber",
     "LaMaMPSSubEraser",
     "MLXAudioSeparatorProvider",
     "MLXWhisperTranscriber",

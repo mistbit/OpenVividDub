@@ -9,6 +9,7 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
+from open_vivid_dub.lang import normalize_lang_code
 from open_vivid_dub.media_tools import resolve_ffmpeg
 from open_vivid_dub.pipeline import (
     PipelineResult,
@@ -117,6 +118,7 @@ class ProjectStore:
         pipe_res = _load_json(pdir / "pipeline_result.json", PipelineResult)
         ingest_res = _load_json(pdir / "01_ingest" / "ingest_result.json", IngestResult)
         render_res = _load_json(pdir / "08_render" / "render_result.json", RenderResult)
+        tr_doc = _load_json(pdir / "03_transcribe" / "transcript.json", TranscriptDoc)
         tl_doc = self._find_translation_doc(pdir, "en")
 
         source_uri = ""
@@ -137,11 +139,21 @@ class ProjectStore:
         if local_source_path and title in {"out", "run_output"}:
             title = Path(local_source_path).stem
 
+        raw_src = tl_doc.source_lang if tl_doc else (tr_doc.language if tr_doc else "zh")
+        inferred_src = normalize_lang_code(raw_src, default="zh")
+        if inferred_src not in {"zh", "en"}:
+            inferred_src = "zh"
+        default_tgt = "zh" if inferred_src == "en" else "en"
+        raw_tgt = tl_doc.target_lang if tl_doc else default_tgt
+        inferred_tgt = normalize_lang_code(raw_tgt, default=default_tgt)
+        if inferred_tgt not in {"zh", "en"}:
+            inferred_tgt = default_tgt
+
         mtime = datetime.fromtimestamp(pdir.stat().st_mtime, tz=UTC).isoformat()
         cfg = ProjectConfig(
             solution=pipe_res.solution if pipe_res else "full",
-            source_lang=tl_doc.source_lang if tl_doc else "zh",
-            target_lang=tl_doc.target_lang if tl_doc else "en",
+            source_lang=inferred_src,  # type: ignore[arg-type]
+            target_lang=inferred_tgt,  # type: ignore[arg-type]
             burn_subtitles=(
                 render_res.burned_subtitles
                 if render_res is not None and render_res.burned_subtitles is not None
@@ -502,6 +514,8 @@ class ProjectStore:
             source_type=meta.source_type,
             source_uri=meta.source_uri,
             solution=meta.config.solution,
+            source_lang=meta.config.source_lang,
+            target_lang=meta.config.target_lang,
             category=meta.config.category,
             created_at=meta.created_at,
             updated_at=meta.updated_at,

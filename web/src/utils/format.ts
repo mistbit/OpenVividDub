@@ -81,6 +81,27 @@ export function stageLabel(stage: string | null | undefined): string {
   return STAGE_LABELS[stage as StageId] ?? stage;
 }
 
+const LANGUAGE_LABELS: Record<string, string> = {
+  zh: "中文",
+  en: "英文",
+};
+
+export function languageLabel(code: string | null | undefined): string {
+  const raw = (code ?? "").trim().toLowerCase().replace(/_/g, "-");
+  if (!raw) return "未知";
+  const primary = raw.split("-")[0];
+  return LANGUAGE_LABELS[raw] ?? LANGUAGE_LABELS[primary] ?? raw.toUpperCase();
+}
+
+export function languagePairBadge(
+  src: string | null | undefined,
+  tgt: string | null | undefined,
+): string {
+  const s = (src || "zh").trim().split(/[-_]/)[0].toUpperCase();
+  const t = (tgt || "en").trim().split(/[-_]/)[0].toUpperCase();
+  return `${s} → ${t}`;
+}
+
 export function jobKindLabel(kind: JobKind): string {
   return {
     run_pipeline: "流水线处理",

@@ -71,6 +71,14 @@ def test_classify_and_group_protects_logo_and_title_while_merging_multiline_sub(
     assert {o.text for o in others} == {"爆款短剧", "第12集｜终极反转"}
     assert text_similarity("第一行字幕", "第一行字幕。") == 1.0
 
+    # English multi-box lines insert spaces between non-CJK words
+    en_1 = RawOCRBox(bbox=BBox(x1=140, y1=950, x2=280, y2=990), text="Hello", confidence=0.95)
+    en_2 = RawOCRBox(bbox=BBox(x1=295, y1=950, x2=440, y2=990), text="world", confidence=0.96)
+    en_3 = RawOCRBox(bbox=BBox(x1=200, y1=1000, x2=400, y2=1040), text="today.", confidence=0.94)
+    merged_en, _ = group_frame_ocr_boxes([en_1, en_2, en_3], w, h)
+    assert merged_en is not None
+    assert merged_en.text == "Hello world today."
+
 
 def test_inpaint_subtitle_region_preserves_non_mask_pixels_exactly() -> None:
     h, w = 240, 320

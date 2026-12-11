@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 import httpx
 
@@ -35,6 +36,7 @@ STANDARD_QUALITY_ALIASES: dict[str, int] = {
     "dolby": 126,
     "hdr": 125,
     "4k": 120,
+    "1440p": 118,
     "1080p60": 116,
     "1080p+": 112,
     "1080p": 80,
@@ -49,6 +51,7 @@ STANDARD_QUALITY_LABELS: dict[int, str] = {
     126: "Dolby Vision",
     125: "HDR",
     120: "4K",
+    118: "1440P",
     116: "1080P60",
     112: "1080P+",
     80: "1080P",
@@ -480,6 +483,90 @@ def safe_probe_media(path: Path, *, source_uri: str) -> MediaInfo | None:
         return None
 
 
+def infer_cookie_domain_for_url(url: str) -> str:
+    """Derive a default cookie domain (e.g. `.youtube.com`) from an HTTP(S) URL."""
+    host = (urlparse(url).hostname or "").lower()
+    if not host:
+        return ".localhost"
+    parts = host.split(".")
+    if len(parts) >= 2:
+        return f".{'.'.join(parts[-2:])}"
+    return host
+
+
+def apply_ytdlp_auth_and_proxy(
+    ydl_opts: dict[str, Any],
+    *,
+    url: str,
+    auth: ResolvedAuth | None = None,
+    cookie_domain: str | None = None,
+    proxy: str | None = None,
+) -> Path | None:
+    """Apply resolved auth cookies & proxy config to a `yt_dlp` options dict."""
+    eff_proxy = proxy if proxy is not None else get_settings().fetch_proxy
+    if eff_proxy is not None:
+        ydl_opts["proxy"] = (
+            "" if eff_proxy.strip().lower() in {"", "direct", "none"} else eff_proxy
+        )
+
+    eff_auth = auth or ResolvedAuth(cookies={}, source="guest")
+    if eff_auth.cookie_file_for_ytdlp is not None:
+        ydl_opts["cookiefile"] = str(eff_auth.cookie_file_for_ytdlp)
+        return None
+    if eff_auth.browser_for_ytdlp is not None:
+        parts = eff_auth.browser_for_ytdlp.split(":", 1)
+        prof = parts[1] if len(parts) > 1 else None
+        ydl_opts["cookiesfrombrowser"] = (parts[0], prof, None, None)
+        return None
+    if eff_auth.cookies:
+        dom = cookie_domain or infer_cookie_domain_for_url(url)
+        temp_cookie_file = write_temp_netscape_cookies(eff_auth.cookies, domain=dom)
+        ydl_opts["cookiefile"] = str(temp_cookie_file)
+        return temp_cookie_file
+    return None
+
+
+def _build_ytdlp_format_selector(
+    qn: int,
+    *,
+    codec: Literal["auto", "avc", "hevc", "av1"] = "auto",
+    audio_only: bool = False,
+) -> str:
+    if audio_only:
+        return "bestaudio[ext=m4a]/bestaudio/best"
+    height_cap = {
+        127: 4320,
+        120: 2160,
+        118: 1440,
+        116: 1080,
+        112: 1080,
+        80: 1080,
+        74: 720,
+        64: 720,
+        32: 480,
+        16: 360,
+    }.get(qn)
+    codec_expr = {
+        "avc": "[vcodec^=avc]",
+        "hevc": "[vcodec~='^(hev|hvc|hevc)']",
+        "av1": "[vcodec^=av01]",
+    }.get(codec, "")
+    if height_cap and codec_expr:
+        return (
+            f"bestvideo[height<={height_cap}]{codec_expr}+bestaudio/"
+            f"bestvideo[height<={height_cap}]+bestaudio/"
+            f"best[height<={height_cap}]/best"
+        )
+    if height_cap:
+        return f"bestvideo[height<={height_cap}]+bestaudio/best[height<={height_cap}]/best"
+    if codec_expr:
+        return (
+            f"bestvideo{codec_expr}+bestaudio/"
+            "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+        )
+    return "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+
+
 def download_ytdlp_media(
     url: str,
     output_dir: Path,
@@ -487,9 +574,10 @@ def download_ytdlp_media(
     platform: str = "generic",
     provider: str = "yt_dlp",
     auth: ResolvedAuth | None = None,
-    cookie_domain: str = ".bilibili.com",
+    cookie_domain: str | None = None,
     quality: str | int = "best",
     quality_aliases: dict[str, int] | None = None,
+    codec: Literal["auto", "avc", "hevc", "av1"] = "auto",
     audio_only: bool = False,
     download_cover: bool = False,
     download_subtitles: bool = False,
@@ -511,25 +599,8 @@ def download_ytdlp_media(
 
     stem = filename_stem or "%(title).80B [%(id)s]"
     outtmpl = str(out_dir / f"{stem}.%(ext)s")
-    if audio_only:
-        fmt = "bestaudio[ext=m4a]/bestaudio/best"
-    else:
-        qn = parse_quality_target(quality, quality_aliases)
-        height_cap = {
-            127: 4320,
-            120: 2160,
-            116: 1080,
-            112: 1080,
-            80: 1080,
-            74: 720,
-            64: 720,
-            32: 480,
-            16: 360,
-        }.get(qn)
-        if height_cap:
-            fmt = f"bestvideo[height<={height_cap}]+bestaudio/best[height<={height_cap}]/best"
-        else:
-            fmt = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+    qn = 999 if audio_only else parse_quality_target(quality, quality_aliases)
+    fmt = _build_ytdlp_format_selector(qn, codec=codec, audio_only=audio_only)
 
     ydl_opts: dict[str, Any] = {
         "outtmpl": outtmpl,
@@ -543,26 +614,14 @@ def download_ytdlp_media(
     if not audio_only:
         ydl_opts["merge_output_format"] = "mp4"
 
-    eff_proxy = proxy if proxy is not None else get_settings().fetch_proxy
-    if eff_proxy is not None:
-        ydl_opts["proxy"] = (
-            "" if eff_proxy.strip().lower() in {"", "direct", "none"} else eff_proxy
-        )
-
-    temp_cookie_file: Path | None = None
+    temp_cookie_file = apply_ytdlp_auth_and_proxy(
+        ydl_opts,
+        url=url,
+        auth=eff_auth,
+        cookie_domain=cookie_domain,
+        proxy=proxy,
+    )
     try:
-        if eff_auth.cookie_file_for_ytdlp is not None:
-            ydl_opts["cookiefile"] = str(eff_auth.cookie_file_for_ytdlp)
-        elif eff_auth.browser_for_ytdlp is not None:
-            parts = eff_auth.browser_for_ytdlp.split(":", 1)
-            prof = parts[1] if len(parts) > 1 else None
-            ydl_opts["cookiesfrombrowser"] = (parts[0], prof, None, None)
-        elif eff_auth.cookies:
-            temp_cookie_file = write_temp_netscape_cookies(
-                eff_auth.cookies, domain=cookie_domain
-            )
-            ydl_opts["cookiefile"] = str(temp_cookie_file)
-
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=True)
             downloaded = Path(ydl.prepare_filename(info))
@@ -582,6 +641,26 @@ def download_ytdlp_media(
     finally:
         if temp_cookie_file is not None and temp_cookie_file.exists():
             temp_cookie_file.unlink()
+
+    cover_path_str: str | None = None
+    if download_cover:
+        img_exts = {".jpg", ".jpeg", ".png", ".webp"}
+        img_cands = sorted(
+            p for p in out_dir.iterdir() if p.is_file() and p.suffix.lower() in img_exts
+        )
+        matching = [p for p in img_cands if p.stem == downloaded.stem]
+        chosen_cover = matching[0] if matching else (img_cands[0] if img_cands else None)
+        if chosen_cover is not None:
+            cover_path_str = str(chosen_cover.resolve())
+
+    subtitle_paths: list[str] = []
+    if download_subtitles:
+        sub_exts = {".srt", ".vtt"}
+        subtitle_paths = [
+            str(p.resolve())
+            for p in sorted(out_dir.iterdir())
+            if p.is_file() and p.suffix.lower() in sub_exts
+        ]
 
     media_info = safe_probe_media(downloaded, source_uri=url)
     elapsed = round(time.perf_counter() - start_ts, 3)
@@ -605,6 +684,8 @@ def download_ytdlp_media(
         selected_audio_codec=info.get("acodec"),
         audio_only=audio_only,
         output_path=str(downloaded.resolve()),
+        cover_path=cover_path_str,
+        subtitle_paths=subtitle_paths,
         file_size_bytes=downloaded.stat().st_size,
         media_info=media_info,
         sniff_result=sniff_res,

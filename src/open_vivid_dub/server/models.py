@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
+from open_vivid_dub.lang import validate_supported_lang
 from open_vivid_dub.pipeline import SolutionMode, StageId, StageStatus
 from open_vivid_dub.schemas import SubtitleStyle
 
@@ -24,8 +25,8 @@ class ProjectConfig(BaseModel):
     """Per-project localization configuration persisted in `project.json`."""
 
     solution: SolutionMode = "full"
-    source_lang: str = "zh"
-    target_lang: str = "en"
+    source_lang: Literal["zh", "en"] = "zh"
+    target_lang: Literal["zh", "en"] = "en"
     category: Literal["knowledge", "drama", "mixed"] = "knowledge"
     diarize: bool = True
     bilingual: bool = False
@@ -41,6 +42,13 @@ class ProjectConfig(BaseModel):
     video_bitrate: str | None = None
     glossary: dict[str, str] = Field(default_factory=dict)
     subtitle_style: SubtitleStyle = Field(default_factory=SubtitleStyle)
+
+    @field_validator("source_lang", "target_lang", mode="before")
+    @classmethod
+    def _validate_lang(cls, v: object) -> str:
+        if not isinstance(v, str):
+            raise ValueError("Language must be 'zh' or 'en'.")
+        return validate_supported_lang(v)
 
     # Optional provider overrides
     separator_provider: str | None = None
@@ -100,6 +108,8 @@ class ProjectSummary(BaseModel):
     source_type: Literal["local", "remote"]
     source_uri: str
     solution: SolutionMode
+    source_lang: str = "zh"
+    target_lang: str = "en"
     category: Literal["knowledge", "drama", "mixed"]
     created_at: str
     updated_at: str

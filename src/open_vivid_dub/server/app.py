@@ -52,6 +52,9 @@ _ALLOWED_COVER_SUFFIXES = (
     "ggpht.com",
     "googleusercontent.com",
     "vimeocdn.com",
+    "tedcdn.com",
+    "twimg.com",
+    "tiktokcdn.com",
 )
 
 
@@ -230,8 +233,10 @@ def create_app(
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
                 "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
             ),
-            "Referer": "https://www.bilibili.com/",
         }
+        host = (urlparse(url).hostname or "").lower()
+        if any(host == d or host.endswith(f".{d}") for d in ("bilibili.com", "hdslb.com")):
+            headers["Referer"] = "https://www.bilibili.com/"
         try:
             async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
                 resp = await client.get(url, headers=headers)

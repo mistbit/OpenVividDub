@@ -46,6 +46,7 @@ from open_vivid_dub.bench.runner import IMPLEMENTED_ATOMS, run_benchmark
 from open_vivid_dub.bench.synthesizer import create_synthetic_video
 from open_vivid_dub.bench.tiers import TierName, fetch_tier
 from open_vivid_dub.config import get_settings
+from open_vivid_dub.lang import validate_supported_lang
 from open_vivid_dub.media_tools import resolve_ffmpeg, resolve_ffprobe
 from open_vivid_dub.pipeline import PipelineResult, SolutionMode, run_pipeline
 from open_vivid_dub.providers.dubbers import DUBBER_REGISTRY
@@ -176,11 +177,6 @@ def doctor_cmd() -> None:
             settings.fetch_cookies_from_browser,
             "Browser cookie source for remote video fetch (default: chrome)",
         ),
-        ("GEMINI_API_KEY", settings.gemini_api_key, "Optional multimodal Audio/VLM judge"),
-        ("MINIMAX_API_KEY", settings.minimax_api_key, "Optional cloud voice cloning (40 langs)"),
-        ("FISH_AUDIO_API_KEY", settings.fish_audio_api_key, "Optional low-cost voice cloning"),
-        ("ELEVENLABS_API_KEY", settings.elevenlabs_api_key, "Optional flagship voice cloning"),
-        ("ALIYUN_ACCESS_KEY_ID", settings.aliyun_access_key_id, "Optional cloud clean erase (IMS)"),
     ]
     for env_name, val, desc in key_checks:
         configured = bool(val)
@@ -334,7 +330,7 @@ def fetch_cmd(
         typer.Option("--verify/--no-verify", help="Run deterministic FFprobe verification checks."),
     ] = True,
 ) -> None:
-    """Sniff and download remote videos via pluggable platform fetchers (currently: bilibili)."""
+    """Sniff and download remote videos (bilibili, yt_dlp / YouTube & generic URLs)."""
     if sniff_only:
         sniff_res = run_sniff_video(
             source,
@@ -516,7 +512,11 @@ def transcribe_cmd(
     ] = None,
     language: Annotated[
         str | None,
-        typer.Option("--language", "-l", help="Source language code (default: zh)."),
+        typer.Option(
+            "--language",
+            "-l",
+            help="Source language code: zh | en (or auto for Whisper; default: zh).",
+        ),
     ] = "zh",
     diarize: Annotated[
         bool,
@@ -536,12 +536,16 @@ def transcribe_cmd(
     ] = True,
 ) -> None:
     """Atom 03: Transcribe speech, align word timestamps, diarize speakers & extract ref clips."""
+    try:
+        norm_lang = validate_supported_lang(language, default="zh", allow_auto=True)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--language") from exc
     doc = run_transcribe(
         vocals_audio,
         output_dir,
         provider=provider,
         model_repo=model_repo,
-        language=language,
+        language=norm_lang,
         diarize=diarize,
     )
     console.print(
@@ -588,7 +592,7 @@ def translate_cmd(
     ] = None,
     target_lang: Annotated[
         str,
-        typer.Option("--target-lang", "-t", help="Target language code (default: en)."),
+        typer.Option("--target-lang", "-t", help="Target language code: zh | en (default: en)."),
     ] = "en",
     category: Annotated[
         str,
@@ -614,6 +618,11 @@ def translate_cmd(
     """Atom 04: Context-, glossary-, and duration-aware spoken dubbing translation."""
     import yaml
 
+    try:
+        norm_tgt = validate_supported_lang(target_lang, default="en")
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--target-lang") from exc
+
     glossary: dict[str, str] | None = None
     if glossary_file is not None and glossary_file.exists():
         loaded = yaml.safe_load(glossary_file.read_text(encoding="utf-8"))
@@ -626,7 +635,7 @@ def translate_cmd(
         output_dir,
         provider=provider,
         model=model,
-        target_lang=target_lang,
+        target_lang=norm_tgt,
         glossary=glossary,
         category=cat_norm,  # type: ignore[arg-type]
     )
@@ -1183,11 +1192,11 @@ def run_pipeline_cmd(
     ] = "full",
     source_lang: Annotated[
         str,
-        typer.Option("--source-lang", help="Source language code (default zh)."),
+        typer.Option("--source-lang", help="Source language code: zh | en (default: zh)."),
     ] = "zh",
     target_lang: Annotated[
         str,
-        typer.Option("--target-lang", "-t", help="Target language code (default en)."),
+        typer.Option("--target-lang", "-t", help="Target language code: zh | en (default: en)."),
     ] = "en",
     category: Annotated[
         str,
@@ -1290,6 +1299,14 @@ def run_pipeline_cmd(
     emode = erase_mode.lower()
     if emode not in {"fast", "clean"}:
         raise typer.BadParameter("erase-mode must be one of: fast, clean")
+    try:
+        norm_src = validate_supported_lang(source_lang, default="zh")
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--source-lang") from exc
+    try:
+        norm_tgt = validate_supported_lang(target_lang, default="en")
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--target-lang") from exc
 
     glossary: dict[str, str] | None = None
     if glossary_file is not None and glossary_file.exists():
@@ -1313,8 +1330,8 @@ def run_pipeline_cmd(
         source,
         output_dir,
         solution=sol_typed,
-        source_lang=source_lang,
-        target_lang=target_lang,
+        source_lang=norm_src,
+        target_lang=norm_tgt,
         category=cat,  # type: ignore[arg-type]
         glossary=glossary,
         diarize=diarize,

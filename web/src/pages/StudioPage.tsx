@@ -22,7 +22,7 @@ import { ReviewSegmentsPanel } from "../components/ReviewSegmentsPanel";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { SpeakersGlossaryPanel } from "../components/SpeakersGlossaryPanel";
 import { useAppStore } from "../store/useAppStore";
-import { formatCostCny, formatDurationCompact } from "../utils/format";
+import { formatCostCny, formatDurationCompact, languagePairBadge } from "../utils/format";
 
 interface StudioPageProps {
   projectId: string;
@@ -259,6 +259,18 @@ export function StudioPage({ projectId }: StudioPageProps) {
 
           <div className="flex shrink-0 items-center gap-2.5">
             <span
+              className="tabular-nums rounded-full px-2.5 py-0.5 text-[11.5px] font-medium"
+              style={{
+                background: "var(--accent-soft)",
+                color: "var(--accent)",
+              }}
+            >
+              {languagePairBadge(
+                review?.source_lang ?? detail.config.source_lang,
+                review?.target_lang ?? detail.config.target_lang,
+              )}
+            </span>
+            <span
               className="tabular-nums hidden text-[12px] xl:inline"
               style={{ color: "var(--text-tertiary)" }}
             >
@@ -388,6 +400,8 @@ export function StudioPage({ projectId }: StudioPageProps) {
           <SpeakersGlossaryPanel
             speakers={review?.speakers ?? []}
             glossary={review?.glossary ?? detail.config.glossary}
+            sourceLang={review?.source_lang ?? detail.config.source_lang}
+            targetLang={review?.target_lang ?? detail.config.target_lang}
             hasTranscript={Boolean(review?.has_transcript)}
             isBusy={isBusy}
             onSaveSpeakers={handleSaveSpeakers}

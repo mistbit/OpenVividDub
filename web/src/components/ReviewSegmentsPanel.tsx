@@ -480,7 +480,7 @@ export function ReviewSegmentsPanel({
                       }}
                       title={
                         isFast
-                          ? "译文相对原声窗口略长，可适当精简英文用词降低语速"
+                          ? "译文相对原声窗口略长，可适当精简译文用词降低语速"
                           : "语速自然适中"
                       }
                     >

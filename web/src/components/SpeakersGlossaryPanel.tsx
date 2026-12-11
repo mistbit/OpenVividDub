@@ -12,10 +12,13 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { SpeakerView } from "../api/types";
+import { languageLabel } from "../utils/format";
 
 interface SpeakersGlossaryPanelProps {
   speakers: SpeakerView[];
   glossary: Record<string, string>;
+  sourceLang?: string;
+  targetLang?: string;
   hasTranscript: boolean;
   isBusy: boolean;
   onSaveSpeakers: (names: Record<string, string>) => Promise<void>;
@@ -26,6 +29,8 @@ interface SpeakersGlossaryPanelProps {
 export function SpeakersGlossaryPanel({
   speakers,
   glossary,
+  sourceLang,
+  targetLang,
   hasTranscript,
   isBusy,
   onSaveSpeakers,
@@ -218,7 +223,7 @@ export function SpeakersGlossaryPanel({
                         prev.map((r, i) => (i === idx ? { ...r, src: e.target.value } : r)),
                       )
                     }
-                    placeholder="中文词"
+                    placeholder={sourceLang ? `${languageLabel(sourceLang)}原词` : "原词"}
                     className="apple-input w-0 flex-1 rounded-lg px-2.5 py-1 text-[12px]"
                   />
                   <span className="text-xs opacity-40">→</span>
@@ -230,7 +235,7 @@ export function SpeakersGlossaryPanel({
                         prev.map((r, i) => (i === idx ? { ...r, tgt: e.target.value } : r)),
                       )
                     }
-                    placeholder="固定译名"
+                    placeholder={targetLang ? `${languageLabel(targetLang)}译名` : "固定译名"}
                     className="apple-input w-0 flex-1 rounded-lg px-2.5 py-1 text-[12px]"
                   />
                   <button

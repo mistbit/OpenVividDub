@@ -8,9 +8,11 @@ import wave
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from open_vivid_dub.atoms.transcribe import transcribe, verify_transcribe
 from open_vivid_dub.evals.transcribe_eval import parse_rttm
+from open_vivid_dub.lang import normalize_lang_code, validate_supported_lang
 from open_vivid_dub.providers.base import BaseTranscriber
 from open_vivid_dub.providers.transcribers import (
     TRANSCRIBER_REGISTRY,
@@ -294,3 +296,54 @@ def test_vad_chunks_punctuation_reattach_and_simplified_norm() -> None:
     )
     assert "".join(s["text"] for s in reattached) == "你好，Hello world！"
     assert _to_simplified_zh("還是適合年輕的人群", "zh") == "还是适合年轻的人群"
+    assert _to_simplified_zh("還是適合年輕的人群", "zh-CN") == "还是适合年轻的人群"
+    assert normalize_lang_code("en-US") == "en"
+    assert normalize_lang_code("zh-Hans") == "zh"
+    assert validate_supported_lang("zh") == "zh"
+    assert validate_supported_lang("zh-Hans") == "zh"
+    assert validate_supported_lang("en-US") == "en"
+    for bad_lang in ("ja", "ko", "es", "fr", "de"):
+        with pytest.raises(ValueError, match=r"Only Chinese \('zh'\) and English \('en'\)"):
+            validate_supported_lang(bad_lang)
+
+
+def test_reattach_punctuation_english_contractions_abbrev_and_unmatched_tail() -> None:
+    class _Item:
+        def __init__(self, text: str, s: float, e: float) -> None:
+            self.text = text
+            self.start_time = s
+            self.end_time = e
+
+    # Case mismatch ("Wait" vs "wait"), contraction ("It's" vs "its"),
+    # abbreviation ("Dr. Smith"), and decimal ("3.5") must NOT spuriously split!
+    items = [
+        _Item("wait", 0.0, 0.3),
+        _Item("its", 0.4, 0.6),
+        _Item("dr", 0.7, 0.9),
+        _Item("smith", 0.9, 1.2),
+        _Item("with", 1.3, 1.5),
+        _Item("3.5", 1.5, 1.9),
+        _Item("percent", 1.9, 2.3),
+        _Item("next", 2.4, 2.7),
+        _Item("topic", 2.7, 3.0),
+    ]
+    segs = _reattach_punctuation_to_aligned(
+        "Wait! It's Dr. Smith with 3.5 percent. Next topic!",
+        items,
+    )
+    assert len(segs) == 3
+    assert segs[0]["text"] == "Wait!"
+    assert segs[1]["text"] == "It's Dr. Smith with 3.5 percent."
+    assert segs[2]["text"] == "Next topic!"
+
+    # Long unmatched trailing words must NOT be duplicated onto last matched word
+    partial_items = [
+        _Item("hello", 0.0, 0.4),
+        _Item("world", 0.4, 0.8),
+    ]
+    segs_partial = _reattach_punctuation_to_aligned(
+        "Hello world and many omitted trailing tokens here.",
+        partial_items,
+    )
+    assert len(segs_partial) == 1
+    assert segs_partial[0]["text"] == "Hello world"

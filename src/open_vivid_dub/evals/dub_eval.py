@@ -11,6 +11,8 @@ from typing import Any
 import numpy as np
 
 from open_vivid_dub.config import Settings, get_settings
+from open_vivid_dub.evals.transcribe_eval import compute_cer_mixed
+from open_vivid_dub.lang import is_cjk_lang, normalize_lang_code
 from open_vivid_dub.schemas import (
     AnomalyItem,
     AtomEvalResult,
@@ -90,6 +92,25 @@ def compute_english_wer(hypothesis: str, reference: str) -> float:
     return round(float(dp[n] / m), 4)
 
 
+def compute_roundtrip_error_rate(
+    hypothesis: str,
+    reference: str,
+    *,
+    target_lang: str = "en",
+) -> float:
+    """Compute normalized round-trip WER (Latin) or mixed CER (CJK) for synthesized speech."""
+    norm_lang = normalize_lang_code(target_lang, default="en")
+    if is_cjk_lang(norm_lang):
+        hyp, ref = hypothesis, reference
+        if norm_lang == "zh":
+            from open_vivid_dub.providers.transcribers import _to_simplified_zh
+
+            hyp = _to_simplified_zh(hyp, "zh")
+            ref = _to_simplified_zh(ref, "zh")
+        return round(float(compute_cer_mixed(hyp, ref)), 4)
+    return compute_english_wer(hypothesis, reference)
+
+
 def _load_wav_mono_16k(wav_path: Path) -> np.ndarray:
     """Load a PCM WAV as 16kHz float32 mono array using stdlib wave + scipy resampling."""
     from math import gcd
@@ -130,13 +151,9 @@ def compute_roundtrip_wers(
     lang_map = {
         "en": "English",
         "zh": "Chinese",
-        "ja": "Japanese",
-        "ko": "Korean",
-        "es": "Spanish",
-        "fr": "French",
-        "de": "German",
     }
-    asr_lang = lang_map.get(manifest.target_lang.lower(), "English")
+    norm_lang = normalize_lang_code(manifest.target_lang, default="en")
+    asr_lang = lang_map.get(norm_lang, "English")
     model = load_stt(asr_model_id)
     wers: dict[str, float] = {}
     try:
@@ -146,7 +163,9 @@ def compute_roundtrip_wers(
                 continue
             res: Any = model.generate(str(p), language=asr_lang)
             hyp = str(getattr(res, "text", res) or "").strip()
-            wers[seg.segment_id] = compute_english_wer(hyp, seg.text)
+            wers[seg.segment_id] = compute_roundtrip_error_rate(
+                hyp, seg.text, target_lang=norm_lang
+            )
     finally:
         del model
         gc.collect()

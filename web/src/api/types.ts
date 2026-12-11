@@ -95,6 +95,8 @@ export interface ProjectSummary {
   source_type: "local" | "remote";
   source_uri: string;
   solution: SolutionMode;
+  source_lang: string;
+  target_lang: string;
   category: ContentCategory;
   created_at: string;
   updated_at: string;

@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 
 from open_vivid_dub.config import get_settings
+from open_vivid_dub.lang import normalize_lang_code, validate_supported_lang
 from open_vivid_dub.media_tools import resolve_ffmpeg
 from open_vivid_dub.providers.base import BaseTranscriber, ProviderRegistry
 from open_vivid_dub.schemas import Segment, SpeakerRef, TranscriptDoc, WordTimestamp
@@ -39,19 +40,47 @@ DEFAULT_ZH_INITIAL_PROMPT = "以下是普通话的句子，使用简体中文和
 
 _QWEN_LANG_MAP: dict[str, str] = {
     "zh": "Chinese",
-    "zh-cn": "Chinese",
-    "zh-hans": "Chinese",
-    "zh-tw": "Chinese",
     "en": "English",
-    "ja": "Japanese",
-    "ko": "Korean",
-    "yue": "Cantonese",
-    "fr": "French",
-    "de": "German",
-    "es": "Spanish",
 }
 
-_SENT_END_RE = re.compile(r"[。！？.!?]$")
+_ABBREV_STEMS: frozenset[str] = frozenset(
+    {
+        "mr",
+        "mrs",
+        "ms",
+        "dr",
+        "prof",
+        "sr",
+        "jr",
+        "st",
+        "vs",
+        "etc",
+        "fig",
+        "no",
+        "inc",
+        "ltd",
+        "corp",
+        "vol",
+        "approx",
+        "est",
+        "dept",
+        "gov",
+        "gen",
+        "sen",
+        "rep",
+        "jan",
+        "feb",
+        "mar",
+        "apr",
+        "aug",
+        "sep",
+        "sept",
+        "oct",
+        "nov",
+        "dec",
+    }
+)
+_DOTTED_INITIALISM_RE = re.compile(r"(?:[a-z]\.){2,}$")
 _OPENCC_T2S: Any | None = None
 
 
@@ -66,7 +95,7 @@ class SpeakerTurn:
 
 def _to_simplified_zh(text: str, language: str | None) -> str:
     """Normalize accidental Traditional Chinese drift into Simplified Chinese for `zh` ASR."""
-    if not text or (language or "").lower() not in {"zh", "zh-cn", "zh-hans", "chinese"}:
+    if not text or normalize_lang_code(language, default="") != "zh":
         return text
     global _OPENCC_T2S
     if _OPENCC_T2S is None:
@@ -749,6 +778,64 @@ def extract_speaker_refs(
     return speaker_refs
 
 
+def _match_token_in_text(
+    text: str, lower_text: str, tok: str, cursor: int
+) -> tuple[int, int] | None:
+    """Find `tok` in `text` near `cursor`, tolerating case & contraction/hyphen drift."""
+    win_end = min(len(text), cursor + max(32, len(tok) * 4 + 16))
+    pos = text.find(tok, cursor, win_end)
+    if pos != -1:
+        return pos, pos + len(tok)
+
+    low_tok = tok.lower()
+    pos = lower_text.find(low_tok, cursor, win_end)
+    if pos != -1:
+        return pos, pos + len(tok)
+
+    tok_alnum = "".join(ch for ch in low_tok if ch.isalnum())
+    if not tok_alnum:
+        return None
+
+    for start_idx in range(cursor, win_end):
+        if not lower_text[start_idx].isalnum() or lower_text[start_idx] != tok_alnum[0]:
+            continue
+        buf: list[str] = []
+        j = start_idx
+        while j < win_end:
+            ch = lower_text[j]
+            if ch.isalnum():
+                buf.append(ch)
+                cur_str = "".join(buf)
+                if cur_str == tok_alnum:
+                    return start_idx, j + 1
+                if not tok_alnum.startswith(cur_str):
+                    break
+            elif ch not in {"'", "\u2019", "-", "."}:
+                break
+            j += 1
+    return None
+
+
+def _is_sentence_boundary(prev_word: str, next_word: str) -> bool:
+    """Return True if `prev_word` ends a real sentence (ignoring abbreviations & decimals)."""
+    s = prev_word.strip().rstrip("\"'”’）)]")
+    if not s:
+        return False
+    if s.endswith(("。", "！", "？", "!", "?")):
+        return True
+    if s.endswith("."):
+        if re.search(r"\d\.$", s) and next_word.lstrip()[:1].isdigit():
+            return False
+        token = s.split()[-1].lower()
+        if _DOTTED_INITIALISM_RE.search(token):
+            return False
+        stem = token[:-1].lstrip("\"'“‘（([")
+        if stem in _ABBREV_STEMS or (len(stem) == 1 and stem.isalpha()):
+            return False
+        return True
+    return False
+
+
 def _reattach_punctuation_to_aligned(
     punctuated_text: str,
     aligned_items: list[Any],
@@ -762,28 +849,43 @@ def _reattach_punctuation_to_aligned(
     words: list[dict[str, Any]] = []
     cursor = 0
     src_len = len(punctuated_text)
+    lower_text = punctuated_text.lower()
     for item in aligned_items:
         tok = str(getattr(item, "text", "")).strip()
         if not tok:
             continue
         start_t = round(max(0.0, float(getattr(item, "start_time", 0.0)) + time_offset_sec), 3)
         end_t = round(max(start_t, float(getattr(item, "end_time", start_t)) + time_offset_sec), 3)
-        # Advance cursor in punctuated_text to preserve trailing punctuation & English spacing
-        pos = punctuated_text.find(tok, cursor)
-        if pos != -1:
+        matched = _match_token_in_text(punctuated_text, lower_text, tok, cursor)
+        if matched is not None:
+            pos, end_pos = matched
             prefix = punctuated_text[cursor:pos]
+            surface = punctuated_text[pos:end_pos]
             if prefix and words:
                 words[-1]["word"] += prefix
             elif prefix:
-                tok = prefix + tok
-            cursor = pos + len(tok)
-        elif words and tok[0].isascii() and tok[0].isalnum():
-            tok = " " + tok
+                surface = prefix + surface
+            cursor = end_pos
+            out_tok = surface
+        else:
+            out_tok = tok
+            if (
+                words
+                and tok[0].isascii()
+                and tok[0].isalnum()
+                and not str(words[-1]["word"]).endswith((" ", "\t"))
+            ):
+                out_tok = " " + tok
 
-        words.append({"word": tok, "start": start_t, "end": end_t, "probability": 0.98})
+        words.append({"word": out_tok, "start": start_t, "end": end_t, "probability": 0.98})
 
-    if cursor < src_len and words:
-        words[-1]["word"] += punctuated_text[cursor:]
+    if not words:
+        return []
+
+    if cursor < src_len:
+        tail = punctuated_text[cursor:]
+        if len(tail) <= 12 or not any(ch.isalnum() for ch in tail):
+            words[-1]["word"] += tail
 
     # Split into natural sentences at sentence-ending punctuation or clear pauses (>= 0.85s)
     segments: list[dict[str, Any]] = []
@@ -791,7 +893,7 @@ def _reattach_punctuation_to_aligned(
     for w in words[1:]:
         prev = cur[-1]
         gap = float(w["start"]) - float(prev["end"])
-        if _SENT_END_RE.search(str(prev["word"]).strip()) or gap >= 0.85:
+        if _is_sentence_boundary(str(prev["word"]), str(w["word"])) or gap >= 0.85:
             segments.append(
                 {
                     "start": float(cur[0]["start"]),
@@ -948,12 +1050,14 @@ class MLXWhisperTranscriber(BaseTranscriber):
             )
             write_rttm(diar_turns, out_dir / "diarization.rttm", file_id=in_path.stem)
 
+        validated_lang = validate_supported_lang(language, default="zh", allow_auto=True)
+        eff_lang = None if validated_lang == "auto" else validated_lang
         prompt = self.initial_prompt
-        if prompt is None and language in ("zh", "zh-cn", "zh-hans"):
+        if prompt is None and eff_lang == "zh":
             prompt = DEFAULT_ZH_INITIAL_PROMPT
 
         raw_segments: list[dict[str, Any]] = []
-        detected_lang = language or "zh"
+        detected_lang = eff_lang or "zh"
         if self.vad_chunking and diar_turns:
             chunks = build_vad_chunks(diar_turns, duration_sec)
             for c_start, c_end in chunks:
@@ -965,7 +1069,7 @@ class MLXWhisperTranscriber(BaseTranscriber):
                     mlx_whisper,
                     mono_16k[i0:i1],
                     time_offset_sec=c_start,
-                    language=language,
+                    language=eff_lang,
                     prompt=prompt,
                 )
                 raw_segments.extend(slice_segs)
@@ -974,14 +1078,15 @@ class MLXWhisperTranscriber(BaseTranscriber):
                 mlx_whisper,
                 mono_16k,
                 time_offset_sec=0.0,
-                language=language,
+                language=eff_lang,
                 prompt=prompt,
             )
 
+        norm_detected = normalize_lang_code(detected_lang, default="zh")
         segments = align_segments_with_diarization(
             raw_segments,
             diar_turns,
-            language=detected_lang,
+            language=norm_detected,
         )
         if diarize and diarizer is not None and min_speakers is None and max_speakers is None:
             segments = refine_speakers_with_wespeaker(segments, mono_16k, diarizer)
@@ -993,7 +1098,7 @@ class MLXWhisperTranscriber(BaseTranscriber):
         doc = TranscriptDoc(
             provider=provider_tag,
             source_audio_path=str(in_path),
-            language=detected_lang,
+            language=norm_detected,
             duration_sec=duration_sec,
             segments=segments,
             speaker_refs=speaker_refs,
@@ -1095,7 +1200,8 @@ class Qwen3ASRTranscriber(BaseTranscriber):
             write_rttm(diar_turns, out_dir / "diarization.rttm", file_id=in_path.stem)
 
         asr_model, aligner_model = self._ensure_models_loaded()
-        qwen_lang = _QWEN_LANG_MAP.get((language or "zh").lower(), "Chinese")
+        norm_lang = validate_supported_lang(language, default="zh")
+        qwen_lang = _QWEN_LANG_MAP[norm_lang]
         chunks = build_vad_chunks(diar_turns, duration_sec, max_chunk_sec=24.0)
 
         raw_segments: list[dict[str, Any]] = []
@@ -1112,7 +1218,7 @@ class Qwen3ASRTranscriber(BaseTranscriber):
                 hotwords=self.hotwords,
                 verbose=False,
             )
-            text = _to_simplified_zh(str(getattr(stt_out, "text", "")).strip(), language)
+            text = _to_simplified_zh(str(getattr(stt_out, "text", "")).strip(), norm_lang)
             if not text:
                 continue
             align_res = aligner_model.generate(chunk_audio, text, language=qwen_lang)
@@ -1129,7 +1235,7 @@ class Qwen3ASRTranscriber(BaseTranscriber):
         segments = align_segments_with_diarization(
             raw_segments,
             diar_turns,
-            language=language or "zh",
+            language=norm_lang,
         )
         if diarize and diarizer is not None and min_speakers is None and max_speakers is None:
             segments = refine_speakers_with_wespeaker(segments, mono_16k, diarizer)
@@ -1140,7 +1246,7 @@ class Qwen3ASRTranscriber(BaseTranscriber):
         doc = TranscriptDoc(
             provider=provider_tag,
             source_audio_path=str(in_path),
-            language=language or "zh",
+            language=norm_lang,
             duration_sec=duration_sec,
             segments=segments,
             speaker_refs=speaker_refs,

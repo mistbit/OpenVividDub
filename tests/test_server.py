@@ -112,6 +112,8 @@ def test_server_discovers_cli_project_review_edit_and_range_media(tmp_path: Path
         assert len(projects) == 1
         pid = projects[0]["project_id"]
         assert pid == "sample_cli"
+        assert projects[0]["source_lang"] == "zh"
+        assert projects[0]["target_lang"] == "en"
 
         # Review payload merges transcript + translation + glossary
         rev = client.get(f"/api/projects/{pid}/review")
@@ -234,8 +236,8 @@ def test_server_project_config_defaults_and_rerender_subtitle_modes(tmp_path: Pa
                 "auto_start": False,
                 "config": {
                     "solution": "full",
-                    "source_lang": "zh",
-                    "target_lang": "ja",
+                    "source_lang": "en-US",
+                    "target_lang": "zh-CN",
                     "erase_hardsubs": False,
                     "diarize": False,
                 },
@@ -246,7 +248,20 @@ def test_server_project_config_defaults_and_rerender_subtitle_modes(tmp_path: Pa
         assert cdata["config"]["burn_subtitles"] is False
         assert cdata["config"]["erase_hardsubs"] is False
         assert cdata["config"]["diarize"] is False
-        assert cdata["config"]["target_lang"] == "ja"
+        assert cdata["config"]["source_lang"] == "en"
+        assert cdata["config"]["target_lang"] == "zh"
+
+        rejected = client.post(
+            "/api/projects",
+            json={
+                "title": "Unsupported Lang",
+                "source_type": "local",
+                "source_uri": str(src),
+                "auto_start": False,
+                "config": {"solution": "full", "source_lang": "zh", "target_lang": "ja"},
+            },
+        )
+        assert rejected.status_code == 422
         stage_map = {s["stage_id"]: s["status"] for s in cdata["stages"]}
         assert stage_map["07a_detect_subs"] == "skipped"
         assert stage_map["07b_erase"] == "skipped"
@@ -353,3 +368,36 @@ def test_studio_watermark_config_enables_erase_stages_even_in_dub_mode(tmp_path:
         st_on = {s["stage_id"]: s["status"] for s in d_on["stages"]}
         assert st_on["07a_detect_subs"] == "pending"
         assert st_on["07b_erase"] == "pending"
+
+
+def test_server_infers_en_to_zh_from_english_transcript(tmp_path: Path) -> None:
+    pdir = tmp_path / "english_talk_cli"
+    tr_dir = pdir / "03_transcribe"
+    tr_dir.mkdir(parents=True, exist_ok=True)
+    tr_doc = TranscriptDoc(
+        provider="qwen3_asr",
+        source_audio_path=str(pdir / "vocals.wav"),
+        language="en",
+        duration_sec=2.0,
+        segments=[
+            Segment(
+                segment_id="seg_0001",
+                start_sec=0.0,
+                end_sec=2.0,
+                text="Welcome to the OpenVividDub overview.",
+                speaker_id="SPEAKER_00",
+            )
+        ],
+        speaker_refs=[],
+        elapsed_sec=0.1,
+    )
+    (tr_dir / "transcript.json").write_text(tr_doc.model_dump_json(indent=2), encoding="utf-8")
+
+    app = create_app(work_dir=tmp_path, serve_static=False)
+    with TestClient(app) as client:
+        listed = client.get("/api/projects")
+        assert listed.status_code == 200
+        items = listed.json()
+        assert len(items) == 1
+        assert items[0]["source_lang"] == "en"
+        assert items[0]["target_lang"] == "zh"

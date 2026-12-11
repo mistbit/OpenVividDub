@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Literal
 
@@ -41,13 +42,16 @@ def test_registry_extensibility_and_auto_routing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert "bilibili" in FETCHER_REGISTRY.list_names()
+    assert "yt_dlp" in FETCHER_REGISTRY.list_names()
     assert can_fetch_source("BV1GJ411x7h7")
     assert can_fetch_source("https://www.bilibili.com/video/BV1GJ411x7h7")
-    assert not can_fetch_source("https://example.com/watch?v=123")
+    assert can_fetch_source("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    assert not can_fetch_source("not_a_url_or_id")
     assert isinstance(resolve_fetcher("BV1GJ411x7h7"), BilibiliFetcher)
+    assert resolve_fetcher("https://www.youtube.com/watch?v=dQw4w9WgXcQ").name == "yt_dlp"
 
-    with pytest.raises(ValueError, match="Currently supported platforms: bilibili"):
-        resolve_fetcher("https://example.com/video/123")
+    with pytest.raises(ValueError, match="Currently supported platforms"):
+        resolve_fetcher("not_a_url_or_id")
 
     class _MockSiteFetcher(BaseVideoFetcher):
         name = "mocksite"
@@ -607,3 +611,108 @@ def test_cli_fetch_sniff_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert "bilibili" in result.output
     assert "852x480" in result.output
     assert "192K AAC" in result.output
+
+
+def test_ytdlp_fetcher_sniff_and_download_youtube_mocked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    synth = create_synthetic_video(tmp_path / "yt_src.mp4", duration_sec=1.5, width=640, height=360)
+
+    class _FakeYDL:
+        def __init__(self, opts: dict[str, Any]) -> None:
+            self.opts = opts
+
+        def __enter__(self) -> _FakeYDL:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def prepare_filename(self, info: dict[str, Any]) -> str:
+            tmpl = str(self.opts["outtmpl"])
+            stem = str(info.get("id", "source"))
+            if "%(ext)s" in tmpl:
+                return tmpl.replace("%(title).80B [%(id)s]", stem).replace("%(ext)s", "mp4")
+            return tmpl
+
+        def extract_info(self, url: str, download: bool = False) -> dict[str, Any]:
+            info = {
+                "id": "dQw4w9WgXcQ",
+                "title": "Sample YouTube Talk",
+                "description": "English science talk",
+                "uploader": "Tech Channel",
+                "uploader_id": "UC123",
+                "duration": 1.5,
+                "webpage_url": url,
+                "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+                "extractor_key": "Youtube",
+                "format_note": "1080p",
+                "vcodec": "avc1.640028",
+                "acodec": "mp4a.40.2",
+                "formats": [
+                    {
+                        "format_id": "137",
+                        "vcodec": "avc1.640028",
+                        "acodec": "none",
+                        "width": 1920,
+                        "height": 1080,
+                        "fps": 30,
+                        "tbr": 2500,
+                        "ext": "mp4",
+                        "url": "https://example.com/1080.mp4",
+                    },
+                    {
+                        "format_id": "136",
+                        "vcodec": "avc1.4d401f",
+                        "acodec": "none",
+                        "width": 1280,
+                        "height": 720,
+                        "fps": 30,
+                        "tbr": 1200,
+                        "ext": "mp4",
+                        "url": "https://example.com/720.mp4",
+                    },
+                    {
+                        "format_id": "140",
+                        "vcodec": "none",
+                        "acodec": "mp4a.40.2",
+                        "abr": 128,
+                        "format_note": "medium",
+                        "url": "https://example.com/140.m4a",
+                    },
+                ],
+            }
+            if download:
+                out_file = Path(self.prepare_filename(info))
+                out_file.parent.mkdir(parents=True, exist_ok=True)
+                out_file.write_bytes(synth.read_bytes())
+            return info
+
+    class _FakeYtDlpModule:
+        YoutubeDL = _FakeYDL
+
+    monkeypatch.setitem(sys.modules, "yt_dlp", _FakeYtDlpModule)
+
+    yt_url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    sniffed = sniff_video(yt_url, cookies_from_browser=None, output_dir=tmp_path / "sniff")
+    assert sniffed.platform == "youtube"
+    assert sniffed.provider == "yt_dlp"
+    assert sniffed.video_id == "dQw4w9WgXcQ"
+    assert sniffed.returned_qualities == [80, 64]
+    assert sniffed.video_streams[0].quality_label == "1080P"
+    assert len(sniffed.audio_streams) == 1
+    assert (tmp_path / "sniff" / "sniff_result.json").is_file()
+
+    dl = download_video(
+        yt_url,
+        tmp_path / "dl",
+        quality="1080p",
+        codec="avc",
+        filename_stem="source",
+        cookies_from_browser=None,
+    )
+    assert dl.platform == "youtube"
+    assert dl.provider == "yt_dlp"
+    assert Path(dl.output_path).is_file()
+    assert verify_fetch(dl).status == CheckStatus.PASS

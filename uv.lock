@@ -1659,9 +1659,6 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
 ]
-dub-cloud = [
-    { name = "httpx" },
-]
 dub-local = [
     { name = "mlx-audio" },
 ]
@@ -1706,7 +1703,6 @@ ui = [
 requires-dist = [
     { name = "fastapi", marker = "extra == 'ui'", specifier = ">=0.115.0" },
     { name = "httpx", specifier = ">=0.27.0" },
-    { name = "httpx", marker = "extra == 'dub-cloud'", specifier = ">=0.27.0" },
     { name = "httpx", marker = "extra == 'eval'", specifier = ">=0.27.0" },
     { name = "jiwer", marker = "extra == 'eval'", specifier = ">=3.0.4" },
     { name = "mlx-audio", marker = "extra == 'dub-local'", specifier = ">=0.1.0" },
@@ -1736,7 +1732,7 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"], marker = "extra == 'ui'", specifier = ">=0.32.0" },
     { name = "yt-dlp", specifier = ">=2025.1.1" },
 ]
-provides-extras = ["dev", "separate", "transcribe", "translate", "dub-local", "dub-cloud", "erase", "erase-neural", "eval", "ui"]
+provides-extras = ["dev", "separate", "transcribe", "translate", "dub-local", "erase", "erase-neural", "eval", "ui"]
 
 [[package]]
 name = "openai"

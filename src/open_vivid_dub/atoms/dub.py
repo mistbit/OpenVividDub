@@ -78,7 +78,7 @@ def dub(
         translated: `TranslatedDoc` instance or path to `translation_<lang>.json` from Atom 04.
         speaker_refs: List of `SpeakerRef`, `TranscriptDoc`, `transcript.json`, or `speaker_refs/`.
         output_dir: Directory where `segments/*.wav` and `dub_manifest.json` are persisted.
-        provider: Registered dubber provider (`qwen3_mlx`, `qwen3_mlx_icl`, `chatterbox_mlx`).
+        provider: Registered dubber provider (`qwen3_mlx`, `qwen3_mlx_icl`, `qwen3_mlx_0.6b`).
         model_id: Optional HuggingFace model ID override.
         dubber_instance: Optional pre-instantiated `BaseDubber` reused across benchmark cases.
         release_memory: Free MLX GPU cache after synthesis (set False when reusing in a batch).

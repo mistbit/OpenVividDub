@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from open_vivid_dub.atoms.translate import translate, verify_translate
 from open_vivid_dub.providers.translators import (
     TRANSLATOR_REGISTRY,
@@ -23,7 +25,7 @@ def test_translator_registry_and_no_circular_import() -> None:
     names = TRANSLATOR_REGISTRY.list_names()
     assert "openai_compat" in names
     assert "deepseek" in names
-    assert "grok" in names
+    assert "grok" not in names
 
     proc = subprocess.run(
         [
@@ -214,6 +216,9 @@ def test_three_step_translator_auto_rewrites_violations(tmp_path: Path) -> None:
     ev = verify_translate(doc, glossary=glossary, max_cps_ratio=1.20, enable_llm_judge=False)
     assert ev.status == CheckStatus.PASS
 
+    with pytest.raises(ValueError, match=r"Only Chinese \('zh'\) and English \('en'\)"):
+        translate(transcript, target_lang="ja", translator_instance=tr)
+
     # Also accept a persisted translation_<lang>.json Path consistently with other verify_* helpers
     ev_path = verify_translate(
         tmp_path / "04_translate" / "translation_en.json",
@@ -222,3 +227,162 @@ def test_three_step_translator_auto_rewrites_violations(tmp_path: Path) -> None:
         enable_llm_judge=False,
     )
     assert ev_path.status == CheckStatus.PASS
+
+
+def test_audit_en_to_zh_flags_untranslated_and_allows_acronyms() -> None:
+    segs = [
+        TranslatedSegment(
+            segment_id="seg_0001",
+            start_sec=0.0,
+            end_sec=3.0,
+            speaker_id="SPEAKER_00",
+            source_text="This AI model is fast.",
+            translated_text="这个 AI 模型非常快。",
+            target_duration_sec=3.0,
+        ),
+        TranslatedSegment(
+            segment_id="seg_0002",
+            start_sec=3.0,
+            end_sec=6.0,
+            speaker_id="SPEAKER_00",
+            source_text="Welcome back to this video.",
+            translated_text="Welcome back to this video.",
+            target_duration_sec=3.0,
+        ),
+        TranslatedSegment(
+            segment_id="seg_0003",
+            start_sec=6.0,
+            end_sec=9.0,
+            speaker_id="SPEAKER_00",
+            source_text="A wealthy family.",
+            translated_text="一个富裕/有权势的家庭。",
+            target_duration_sec=3.0,
+        ),
+    ]
+    violations = audit_translated_segments(
+        segs,
+        source_lang="en",
+        target_lang="zh",
+        glossary={"ai model": "AI 模型"},
+        max_cps_ratio=1.20,
+    )
+    assert [v.segment_id for v in violations] == ["seg_0002", "seg_0003"]
+    assert any("untranslated English" in r for r in violations[0].reasons)
+    assert any("unspeakable slash" in r and "富裕/有权势" in r for r in violations[1].reasons)
+
+
+def test_three_step_translator_en_to_zh_prompts_glossary_and_rewrite(tmp_path: Path) -> None:
+    transcript = TranscriptDoc(
+        provider="test",
+        source_audio_path="vocals.wav",
+        language="en",
+        duration_sec=6.0,
+        segments=[
+            Segment(
+                segment_id="seg_0001",
+                start_sec=0.0,
+                end_sec=3.0,
+                text="Today we explore Large Language Model scaling.",
+                speaker_id="SPEAKER_00",
+            ),
+            Segment(
+                segment_id="seg_0002",
+                start_sec=3.1,
+                end_sec=6.0,
+                text="Machine Learning changes everything.",
+                speaker_id="SPEAKER_01",
+            ),
+        ],
+        elapsed_sec=0.0,
+    )
+
+    prompts: list[str] = []
+
+    def _fake_chat(system_prompt: str, user_content: str) -> tuple[str, int, int]:
+        prompts.append(system_prompt)
+        if len(prompts) == 1:
+            assert "ZERO Chinese" not in system_prompt
+            assert "NEVER leave any Chinese" not in system_prompt
+            return (
+                json.dumps(
+                    {
+                        "summary": "Explainer on LLM scaling and machine learning.",
+                        "style_guide": "Natural spoken Mainland Mandarin.",
+                        "speaker_profiles": {"SPEAKER_00": "Host", "SPEAKER_01": "Co-host"},
+                        "glossary": {"Machine Learning": "机器学习"},
+                    }
+                ),
+                120,
+                60,
+            )
+        if len(prompts) == 2:
+            assert "NEVER leave any Chinese" not in system_prompt
+            payload = json.loads(user_content)
+            # Case-insensitive boundary match for 'large language model'
+            assert payload["items_to_translate"][0]["required_terms"] == {
+                "large language model": "大语言模型"
+            }
+            return (
+                json.dumps(
+                    {
+                        "translations": [
+                            {
+                                "segment_id": "seg_0001",
+                                "text": "Today we explore Large Language Model scaling.",
+                            },
+                            {
+                                "segment_id": "seg_0002",
+                                "text": "机器学习改变了一切。",
+                            },
+                        ]
+                    }
+                ),
+                180,
+                80,
+            )
+        assert "Zero Chinese" not in system_prompt
+        return (
+            json.dumps(
+                {
+                    "translations": [
+                        {
+                            "segment_id": "seg_0001",
+                            "text": "今天我们来看大语言模型扩展。",
+                        }
+                    ]
+                }
+            ),
+            120,
+            40,
+        )
+
+    tr = OpenAICompatTranslator(
+        provider_name="openai_compat",
+        model="fake-deepseek",
+        max_cps_ratio=1.20,
+        chat_fn=_fake_chat,
+    )
+    glossary = {"large language model": "大语言模型"}
+    doc = translate(
+        transcript,
+        tmp_path / "04_translate",
+        target_lang="zh",
+        glossary=glossary,
+        category="knowledge",
+        translator_instance=tr,
+    )
+
+    assert len(prompts) == 3
+    assert (tmp_path / "04_translate" / "translation_zh.json").exists()
+    assert doc.source_lang == "en"
+    assert doc.target_lang == "zh"
+    # English multi-word auto-glossary key (> 12 chars) is preserved
+    assert doc.glossary["Machine Learning"] == "机器学习"
+    assert doc.segments[0].rewrite_rounds == 1
+    assert doc.segments[0].translated_text == "今天我们来看大语言模型扩展。"
+
+    ev = verify_translate(doc, glossary=glossary, max_cps_ratio=1.20, enable_llm_judge=False)
+    assert ev.status == CheckStatus.PASS
+
+    with pytest.raises(ValueError, match=r"Only Chinese \('zh'\) and English \('en'\)"):
+        translate(transcript, target_lang="ja", translator_instance=tr)

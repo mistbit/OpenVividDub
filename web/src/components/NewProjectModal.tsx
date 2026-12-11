@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Check,
   ChevronDown,
   ChevronUp,
@@ -45,18 +46,14 @@ interface GlossaryRow {
 const LANGUAGE_OPTIONS = [
   { value: "zh", label: "中文" },
   { value: "en", label: "英文" },
-  { value: "ja", label: "日文" },
-  { value: "ko", label: "韩文" },
-  { value: "es", label: "西班牙语" },
-  { value: "fr", label: "法语" },
-  { value: "de", label: "德语" },
 ] as const;
 
 const FALLBACK_DUB_OPTIONS: ProviderOption[] = [
   {
     id: "qwen3_mlx",
     label: "标准均衡 (Qwen3 · 推荐)",
-    description: "Qwen3-TTS 1.7B (x-vector) · 默认推荐：英文发音自然、稳定抗底噪，适配绝大多数视频。",
+    description:
+      "Qwen3-TTS 1.7B (x-vector) · 默认推荐：中英双语发音自然、稳定抗底噪，支持跨语种音色克隆，适配绝大多数视频。",
     recommended: true,
     requires_clean_vocals: false,
   },
@@ -178,7 +175,7 @@ export function NewProjectModal({
   const handleSniff = async (partOverride?: number) => {
     const trimmed = remoteUrl.trim();
     if (!trimmed) {
-      setSniffError("请输入 B 站链接、BV 号或公开视频 URL");
+      setSniffError("请输入 YouTube / B 站链接、BV 号或公开视频 URL");
       return;
     }
     setSniffing(true);
@@ -367,7 +364,7 @@ export function NewProjectModal({
               },
               {
                 value: "remote",
-                label: "远程链接嗅探（B 站 / URL）",
+                label: "远程链接嗅探（YouTube / B 站 / URL）",
                 icon: <Globe className="h-3.5 w-3.5" strokeWidth={1.8} />,
               },
             ]}
@@ -470,7 +467,7 @@ export function NewProjectModal({
                     value={remoteUrl}
                     onChange={(e) => setRemoteUrl(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && void handleSniff()}
-                    placeholder="粘贴 B 站链接、BV 号或视频 URL…"
+                    placeholder="粘贴 YouTube、B 站链接、BV 号或公开视频 URL…"
                     className="apple-input w-full rounded-xl py-2.5 pr-3.5 pl-10 text-[13.5px]"
                   />
                 </div>
@@ -569,11 +566,15 @@ export function NewProjectModal({
                           }}
                         >
                           <ShieldCheck className="h-3 w-3" />
-                          {sniffResult.auth_state === "vip"
-                            ? "大会员已解锁"
-                            : sniffResult.auth_state === "logged_in"
-                              ? "已登录 (1080P)"
-                              : "游客 (最高 480P)"}
+                          {sniffResult.platform === "bilibili"
+                            ? sniffResult.auth_state === "vip"
+                              ? "大会员已解锁"
+                              : sniffResult.auth_state === "logged_in"
+                                ? "已登录 (1080P)"
+                                : "游客 (最高 480P)"
+                            : sniffResult.auth_state === "guest"
+                              ? "公开访问"
+                              : "已登录"}
                         </span>
                       </div>
                       {sniffResult.auth_warning && (
@@ -689,7 +690,13 @@ export function NewProjectModal({
                 <select
                   aria-label="源语言"
                   value={sourceLang}
-                  onChange={(e) => setSourceLang(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setSourceLang(next);
+                    if (next === targetLang) {
+                      setTargetLang(next === "zh" ? "en" : "zh");
+                    }
+                  }}
                   className="apple-input min-w-0 flex-1 rounded-xl px-2.5 py-2 text-[13px]"
                 >
                   {LANGUAGE_OPTIONS.map((lang) => (
@@ -698,13 +705,29 @@ export function NewProjectModal({
                     </option>
                   ))}
                 </select>
-                <span className="shrink-0 text-[13px]" style={{ color: "var(--text-tertiary)" }}>
-                  →
-                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSourceLang(targetLang);
+                    setTargetLang(sourceLang);
+                  }}
+                  title="互换源语言与目标语言"
+                  aria-label="互换源语言与目标语言"
+                  className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full transition hover:opacity-80"
+                  style={{ background: "var(--bg-subtle)", color: "var(--text-secondary)" }}
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                </button>
                 <select
                   aria-label="目标语言"
                   value={targetLang}
-                  onChange={(e) => setTargetLang(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setTargetLang(next);
+                    if (next === sourceLang) {
+                      setSourceLang(next === "zh" ? "en" : "zh");
+                    }
+                  }}
                   className="apple-input min-w-0 flex-1 rounded-xl px-2.5 py-2 text-[13px]"
                 >
                   {LANGUAGE_OPTIONS.map((lang) => (
@@ -714,11 +737,6 @@ export function NewProjectModal({
                   ))}
                 </select>
               </div>
-              {sourceLang === targetLang && (
-                <p className="mt-1 text-[11px]" style={{ color: "var(--warning)" }}>
-                  源语言与目标语言相同，请确认是否为预期设置
-                </p>
-              )}
             </div>
           </div>
 
@@ -971,7 +989,11 @@ export function NewProjectModal({
                           rows.map((r, i) => (i === idx ? { ...r, src: e.target.value } : r)),
                         )
                       }
-                      placeholder="原词（如 享界V8）"
+                      placeholder={
+                        sourceLang === "en" && targetLang === "zh"
+                          ? "原词（如 OpenAI / Transformer）"
+                          : "原词（如 享界V8）"
+                      }
                       className="apple-input flex-1 rounded-xl px-3 py-1.5 text-[12.5px]"
                     />
                     <span style={{ color: "var(--text-tertiary)" }}>→</span>
@@ -983,7 +1005,11 @@ export function NewProjectModal({
                           rows.map((r, i) => (i === idx ? { ...r, tgt: e.target.value } : r)),
                         )
                       }
-                      placeholder="固定译名（如 Stelato V8）"
+                      placeholder={
+                        sourceLang === "en" && targetLang === "zh"
+                          ? "固定译名（如 OpenAI / 变换器）"
+                          : "固定译名（如 Stelato V8）"
+                      }
                       className="apple-input flex-1 rounded-xl px-3 py-1.5 text-[12.5px]"
                     />
                     <button

@@ -28,6 +28,8 @@ import {
   formatDateTime,
   formatDurationCompact,
   formatRelativeTime,
+  languageLabel,
+  languagePairBadge,
   solutionLabel,
   stageLabel,
 } from "../utils/format";
@@ -209,7 +211,10 @@ export function ProjectsPage({
         p.project_id.toLowerCase().includes(q) ||
         p.source_uri.toLowerCase().includes(q) ||
         solutionLabel(p.solution).toLowerCase().includes(q) ||
-        categoryLabel(p.category).toLowerCase().includes(q)
+        categoryLabel(p.category).toLowerCase().includes(q) ||
+        `${p.source_lang} ${p.target_lang} ${languagePairBadge(p.source_lang, p.target_lang)} ${languageLabel(p.source_lang)} ${languageLabel(p.target_lang)}`
+          .toLowerCase()
+          .includes(q)
       );
     });
 
@@ -663,6 +668,15 @@ export function ProjectsPage({
                             >
                               {solutionLabel(proj.solution)}
                             </span>
+                            <span
+                              className="tabular-nums rounded-md px-1.5 py-0.5 font-medium"
+                              style={{
+                                background: "var(--accent-soft)",
+                                color: "var(--accent)",
+                              }}
+                            >
+                              {languagePairBadge(proj.source_lang, proj.target_lang)}
+                            </span>
                             <span>{categoryLabel(proj.category)}</span>
                             {/* Compact specs on small screens */}
                             <span className="tabular-nums md:hidden">
@@ -836,6 +850,9 @@ export function ProjectsPage({
                       <div className="absolute top-3 left-3 flex items-center gap-1.5">
                         <span className="rounded-full bg-black/58 px-2.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-md">
                           {solutionLabel(proj.solution)}
+                        </span>
+                        <span className="tabular-nums rounded-full bg-black/58 px-2 py-0.5 text-[11px] font-medium text-white/95 backdrop-blur-md">
+                          {languagePairBadge(proj.source_lang, proj.target_lang)}
                         </span>
                         {proj.source_type === "remote" && (
                           <span

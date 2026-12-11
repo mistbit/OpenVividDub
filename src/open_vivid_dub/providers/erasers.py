@@ -46,6 +46,35 @@ class RawOCRBox:
     line_bboxes: list[BBox] = field(default_factory=list)
 
 
+def _is_cjk_or_fullwidth(ch: str) -> bool:
+    return (
+        "\u4e00" <= ch <= "\u9fff"
+        or "\u3000" <= ch <= "\u303f"
+        or "\uff00" <= ch <= "\uffef"
+    )
+
+
+def _join_ocr_fragments(fragments: list[str]) -> str:
+    """Join OCR text fragments cleanly (no space for CJK, space-separated for Latin)."""
+    out = ""
+    for frag in fragments:
+        clean = frag.strip()
+        if not clean:
+            continue
+        if not out:
+            out = clean
+            continue
+        if (
+            _is_cjk_or_fullwidth(out[-1])
+            or _is_cjk_or_fullwidth(clean[0])
+            or clean[0] in ".,!?;:)]}"
+        ):
+            out += clean
+        else:
+            out += " " + clean
+    return out
+
+
 def _normalized_chars(text: str) -> str:
     return "".join(ch for ch in (text or "").lower() if ch.isalnum() or "\u4e00" <= ch <= "\u9fff")
 
@@ -284,8 +313,8 @@ def group_frame_ocr_boxes(
         _union_bboxes([r.bbox for r in row], width, height, pad_x=px, pad_y=py) for row in rows
     ]
     merged_bbox = _union_bboxes(line_bboxes, width, height, pad_x=0, pad_y=0)
-    merged_text = "".join(
-        r.text.strip() for row in rows for r in sorted(row, key=lambda x: x.bbox.x1)
+    merged_text = _join_ocr_fragments(
+        [r.text for row in rows for r in sorted(row, key=lambda x: x.bbox.x1)]
     )
     mean_conf = round(float(np.mean([r.confidence for r in primary])), 4)
     return (

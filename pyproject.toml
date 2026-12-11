@@ -40,9 +40,6 @@ translate = [
 dub-local = [
     "mlx-audio>=0.1.0",
 ]
-dub-cloud = [
-    "httpx>=0.27.0",
-]
 erase = [
     "rapidocr-onnxruntime>=1.4.0",
     "opencv-python-headless>=4.10.0",

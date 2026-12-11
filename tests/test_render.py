@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import platform
 from pathlib import Path
 
 import numpy as np
@@ -184,3 +185,59 @@ def test_render_defaults_to_external_subtitles_without_burning(tmp_path: Path) -
 
     ev = verify_render(res, expected_width=640, expected_height=360, max_av_drift_ms=60.0)
     assert ev.status == CheckStatus.PASS
+
+
+def test_en_to_zh_cjk_subtitle_wrapping_and_font_selection(tmp_path: Path) -> None:
+    doc = AlignedDoc(
+        source_lang="en",
+        target_lang="zh",
+        segments=[
+            AlignedSegment(
+                segment_id="seg_0001",
+                speaker_id="SPEAKER_00",
+                start_sec=0.2,
+                end_sec=4.5,
+                source_text=(
+                    "This is a moderately long English sentence for bilingual subtitle layout."
+                ),
+                translated_text="这是一段用来验证中文主字幕换行宽度与标点避头尾效果的测试台词。",
+            )
+        ],
+    )
+
+    # Landscape Chinese primary uses narrower CPL (<= 24) instead of English 42 CPL
+    cues_16x9 = build_subtitle_cues(doc, width=1280, height=720)
+    assert cues_16x9
+    for cue in cues_16x9:
+        assert all(len(ln) <= 24 for ln in cue.lines)
+        for ln in cue.lines:
+            assert ln[0] not in "，。！？；、："
+
+    # Portrait Chinese primary uses <= 14 CPL
+    cues_9x16 = build_subtitle_cues(doc, width=720, height=1280)
+    assert cues_9x16
+    assert all(len(ln) <= 14 for cue in cues_9x16 for ln in cue.lines)
+
+    # Bilingual en -> zh: secondary English keeps wider Latin CPL (<= 50)
+    style_bi = SubtitleStyle(bilingual=True, max_lines=2)
+    cues_bi = build_subtitle_cues(doc, width=1280, height=720, style=style_bi)
+    assert cues_bi
+    assert any(cue.secondary_lines for cue in cues_bi)
+    for cue in cues_bi:
+        if cue.secondary_lines:
+            assert all(len(ln) <= 50 for ln in cue.secondary_lines)
+
+    # Default Arial upgrades to CJK-capable font when CJK cues are present
+    ass_default = write_ass_file(cues_bi, tmp_path / "zh_default.ass", width=1280, height=720)
+    txt_default = ass_default.read_text(encoding="utf-8")
+    expected_font = "Hiragino Sans GB" if platform.system() == "Darwin" else (
+        "Microsoft YaHei" if platform.system() == "Windows" else "Noto Sans CJK SC"
+    )
+    assert f"Style: Default,{expected_font}," in txt_default
+
+    # Explicit non-Arial custom font is preserved verbatim
+    custom_style = SubtitleStyle(font_name="PingFang SC")
+    ass_custom = write_ass_file(
+        cues_bi, tmp_path / "zh_custom.ass", width=1280, height=720, style=custom_style
+    )
+    assert "Style: Default,PingFang SC," in ass_custom.read_text(encoding="utf-8")

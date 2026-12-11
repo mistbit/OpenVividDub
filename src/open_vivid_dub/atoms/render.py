@@ -11,6 +11,7 @@ from pathlib import Path
 
 from open_vivid_dub.atoms.ingest import probe_media
 from open_vivid_dub.evals.render_eval import evaluate_render
+from open_vivid_dub.lang import is_cjk_lang
 from open_vivid_dub.media_tools import resolve_ffmpeg
 from open_vivid_dub.schemas import (
     AlignedDoc,
@@ -67,9 +68,42 @@ def _escape_ffmpeg_filter_path(path: Path) -> str:
     return s
 
 
+_CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
+_CJK_SPLIT_PUNCT = set("，。！？；、：")
+_NO_LINE_START_PUNCT = set("，。！？；、：,.!?;:）】》」』")
+
+
 def _is_cjk_heavy(text: str) -> bool:
     cjk = sum(1 for c in text if "\u4e00" <= c <= "\u9fff")
     return cjk > len(text) * 0.25
+
+
+def _line_cpl(is_cjk: bool, *, is_portrait: bool, is_secondary: bool = False) -> int:
+    """Choose visual characters-per-line budget by script width, orientation, and track role."""
+    if is_secondary:
+        if is_cjk:
+            return 13 if is_portrait else 21
+        return 30 if is_portrait else 50
+    if is_cjk:
+        return 14 if is_portrait else 24
+    return 26 if is_portrait else 42
+
+
+def _resolve_ass_font_name(configured_font: str, cues: list[SubtitleCue]) -> str:
+    """Upgrade default `Arial` to a CJK-capable system font when cues contain CJK text."""
+    has_cjk = any(
+        _CJK_CHAR_RE.search(ln)
+        for cue in cues
+        for ln in (*cue.lines, *(cue.secondary_lines or ()))
+    )
+    if has_cjk and configured_font.strip().lower() == "arial":
+        sys_name = platform.system()
+        if sys_name == "Darwin":
+            return "Hiragino Sans GB"
+        if sys_name == "Windows":
+            return "Microsoft YaHei"
+        return "Noto Sans CJK SC"
+    return configured_font
 
 
 def _wrap_balanced_lines(text: str, *, max_chars_per_line: int, max_lines: int) -> list[str]:
@@ -85,6 +119,34 @@ def _wrap_balanced_lines(text: str, *, max_chars_per_line: int, max_lines: int) 
             max_lines, max(1, (len(clean) + max_chars_per_line - 1) // max_chars_per_line)
         )
         target = (len(clean) + n_lines - 1) // n_lines
+        if n_lines == 2:
+            radius = max(2, len(clean) // 5)
+            lo = max(1, target - radius)
+            hi = min(len(clean) - 1, target + radius)
+            punct_cuts = [
+                pos
+                for pos in range(lo, hi + 1)
+                if clean[pos - 1] in _CJK_SPLIT_PUNCT
+                and clean[pos] not in _NO_LINE_START_PUNCT
+                and pos <= max_chars_per_line
+                and (len(clean) - pos) <= max_chars_per_line
+            ]
+            if punct_cuts:
+                cut = min(punct_cuts, key=lambda pos: abs(pos - target))
+            else:
+                cut = target
+                if cut < len(clean) and clean[cut] in _NO_LINE_START_PUNCT:
+                    if (
+                        cut + 1 < len(clean)
+                        and clean[cut + 1] not in _NO_LINE_START_PUNCT
+                        and (cut + 1) <= max_chars_per_line
+                    ):
+                        cut += 1
+                    elif cut - 1 >= 1 and (len(clean) - (cut - 1)) <= max_chars_per_line:
+                        cut -= 1
+            lines = [clean[:cut], clean[cut:]]
+            return [ln.strip() for ln in lines if ln.strip()]
+
         lines = [clean[i : i + target] for i in range(0, len(clean), target)]
         if len(lines) > max_lines:
             lines = [*lines[: max_lines - 1], "".join(lines[max_lines - 1 :])]
@@ -196,9 +258,7 @@ def build_subtitle_cues(
     """Convert aligned segments into strictly non-overlapping, max-line-safe subtitle cues."""
     st = style or SubtitleStyle()
     is_portrait = height > width
-    base_cpl = 26 if is_portrait else 42
     primary_max_lines = 1 if st.bilingual else st.max_lines
-    max_cue_chars = max(18, base_cpl * primary_max_lines)
 
     segs = sorted(_segments_from_doc(doc), key=lambda s: (s.start_sec, s.end_sec))
     cues: list[SubtitleCue] = []
@@ -211,10 +271,17 @@ def build_subtitle_cues(
         start_s = max(prev_end + min_gap_sec if cues else 0.0, float(seg.start_sec))
         end_s = max(start_s + 0.25, float(seg.end_sec))
 
-        chunks = _split_long_text_chunks(txt, max_cue_chars=max_cue_chars)
+        primary_is_cjk = is_cjk_lang(doc.target_lang) or _is_cjk_heavy(txt)
+        primary_cpl = _line_cpl(primary_is_cjk, is_portrait=is_portrait, is_secondary=False)
+        primary_max_chars = max(10 if primary_is_cjk else 18, primary_cpl * primary_max_lines)
+
+        chunks = _split_long_text_chunks(txt, max_cue_chars=primary_max_chars)
+        src_txt = seg.source_text.strip()
+        sec_is_cjk = is_cjk_lang(doc.source_lang) or _is_cjk_heavy(src_txt)
+        sec_cpl = _line_cpl(sec_is_cjk, is_portrait=is_portrait, is_secondary=True)
         src_chunks = (
-            _split_long_text_chunks(seg.source_text.strip(), max_cue_chars=max(14, base_cpl // 2))
-            if (st.bilingual and seg.source_text.strip())
+            _split_long_text_chunks(src_txt, max_cue_chars=sec_cpl)
+            if (st.bilingual and src_txt)
             else []
         )
 
@@ -228,13 +295,13 @@ def build_subtitle_cues(
             if idx_c < len(chunks) - 1:
                 c_end = max(cursor + 0.15, c_end - min_gap_sec)
             wrapped = _wrap_balanced_lines(
-                chunk, max_chars_per_line=base_cpl, max_lines=primary_max_lines
+                chunk, max_chars_per_line=primary_cpl, max_lines=primary_max_lines
             )
             sec_lines: list[str] | None = None
             if st.bilingual and src_chunks:
                 src_idx = min(len(src_chunks) - 1, int(idx_c * len(src_chunks) / len(chunks)))
                 sec_lines = _wrap_balanced_lines(
-                    src_chunks[src_idx], max_chars_per_line=max(12, base_cpl // 2), max_lines=1
+                    src_chunks[src_idx], max_chars_per_line=sec_cpl, max_lines=1
                 )
 
             cues.append(
@@ -303,6 +370,7 @@ def write_ass_file(
     margin_v = max(16, int(round(height * eff_margin_v_ratio)))
     border_style = 3 if box_backdrop else 1
     back_color = "&H66000000" if box_backdrop else st.back_color
+    font_name = _resolve_ass_font_name(st.font_name, cues)
 
     header = "\n".join(
         [
@@ -322,7 +390,7 @@ def write_ass_file(
                 "Alignment, MarginL, MarginR, MarginV, Encoding"
             ),
             (
-                f"Style: Default,{st.font_name},{font_size},{st.primary_color},&H000000FF,"
+                f"Style: Default,{font_name},{font_size},{st.primary_color},&H000000FF,"
                 f"{st.outline_color},{back_color},-1,0,0,0,100,100,0,0,"
                 f"{border_style},{outline},{shadow},2,{margin_h},{margin_h},{margin_v},1"
             ),

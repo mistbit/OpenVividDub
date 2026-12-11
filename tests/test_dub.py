@@ -5,11 +5,13 @@ from __future__ import annotations
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from open_vivid_dub.atoms.dub import dub, load_speaker_refs, verify_dub
-from open_vivid_dub.evals.dub_eval import compute_english_wer
+from open_vivid_dub.evals.dub_eval import compute_english_wer, compute_roundtrip_error_rate
 from open_vivid_dub.providers.dubbers import (
     DUBBER_REGISTRY,
     Qwen3MLXDubber,
@@ -32,7 +34,7 @@ def test_dubber_registry_and_no_circular_import() -> None:
     assert "qwen3_mlx" in names
     assert "qwen3_mlx_icl" in names
     assert "qwen3_mlx_0.6b" in names
-    assert "chatterbox_mlx" in names
+    assert "chatterbox_mlx" not in names
 
     proc = subprocess.run(
         [sys.executable, "-c", "from open_vivid_dub.providers.dubbers import DUBBER_REGISTRY"],
@@ -45,11 +47,63 @@ def test_dubber_registry_and_no_circular_import() -> None:
 
 def test_resolve_language_and_english_wer() -> None:
     assert resolve_qwen3_language("en") == "english"
+    assert resolve_qwen3_language("en-US") == "english"
     assert resolve_qwen3_language("zh") == "chinese"
+    assert resolve_qwen3_language("zh-CN") == "chinese"
+    assert resolve_qwen3_language("zh-Hans") == "chinese"
     assert resolve_qwen3_language("auto") == "auto"
 
     assert compute_english_wer("Don't worry, it's 6 miles!", "Don’t worry—it's six miles.") == 0.0
     assert compute_english_wer("Hello world", "Hello brave world") == round(1 / 3, 4)
+
+    # Round-trip CJK evaluation uses mixed CER (must detect Chinese errors rather than stripping!)
+    assert compute_roundtrip_error_rate("今天天气很好！", "今天天气很好", target_lang="zh") == 0.0
+    zh_err = compute_roundtrip_error_rate("今天天气不错", "今天天气很好", target_lang="zh")
+    assert 0.25 <= zh_err <= 0.40
+
+
+def test_qwen3_dubber_synthesizes_chinese_and_rejects_unsupported_lang(tmp_path: Path) -> None:
+    sr = 24000
+    ref_wav = tmp_path / "SPEAKER_00.wav"
+    t_ref = np.linspace(0.0, 1.0, sr, dtype=np.float32)
+    write_pcm16_wav(ref_wav, 0.2 * np.sin(2.0 * np.pi * 220.0 * t_ref), sr)
+    refs = load_speaker_refs(ref_wav)
+
+    calls: list[dict[str, object]] = []
+
+    class _FakeModel:
+        sample_rate = sr
+
+        def generate(self, **kwargs: object) -> list[SimpleNamespace]:
+            calls.append(kwargs)
+            return [SimpleNamespace(audio=np.full(2400, 0.2, dtype=np.float32), sample_rate=sr)]
+
+    dubber = Qwen3MLXDubber()
+    dubber._ensure_model = lambda: _FakeModel()  # type: ignore[method-assign]
+    dubber._load_ref_audio = lambda _p, _sr: np.zeros(100, dtype=np.float32)  # type: ignore[method-assign]
+
+    audio, out_sr = dubber._synthesize_once(
+        "你好世界",
+        target_lang="zh",
+        target_duration_sec=1.5,
+        speaker_ref=refs[0],
+        emotion=None,
+        attempt=0,
+    )
+    assert out_sr == sr
+    assert audio.size == 2400
+    assert len(calls) == 1
+    assert calls[0]["lang_code"] == "chinese"
+
+    with pytest.raises(ValueError, match=r"Only Chinese \('zh'\) and English \('en'\)"):
+        dubber._synthesize_once(
+            "こんにちは",
+            target_lang="ja",
+            target_duration_sec=1.5,
+            speaker_ref=refs[0],
+            emotion=None,
+            attempt=0,
+        )
 
 
 def test_trim_and_normalize_prevents_clipping_and_strips_silence() -> None:

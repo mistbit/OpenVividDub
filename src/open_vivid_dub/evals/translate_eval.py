@@ -10,6 +10,8 @@ from collections import Counter
 from pathlib import Path
 
 from open_vivid_dub.config import Settings, get_settings
+from open_vivid_dub.lang import LANGUAGE_DISPLAY_NAMES, is_cjk_lang, normalize_lang_code
+from open_vivid_dub.providers.translators import glossary_term_matches_source
 from open_vivid_dub.schemas import (
     AnomalyItem,
     AtomEvalResult,
@@ -21,14 +23,11 @@ from open_vivid_dub.schemas import (
 # Typical comfortable spoken characters-per-second budgets per target language
 _TARGET_CPS_BUDGET = {
     "en": 15.5,  # ~150-165 words/min spoken English
-    "es": 16.5,
-    "fr": 15.5,
-    "de": 14.5,
-    "ja": 7.5,
-    "ko": 7.5,
     "zh": 4.8,
 }
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z][A-Za-z'-]*")
+_LONG_EN_CLAUSE_RE = re.compile(r"(?:[A-Za-z][A-Za-z'-]*\s+){4,}[A-Za-z][A-Za-z'-]*")
 
 
 def _char_ngrams(text: str, n: int) -> Counter[str]:
@@ -76,21 +75,39 @@ def run_gemba_mqm_judge(
     if not api_key:
         raise RuntimeError("OVD_LLM_API_KEY is not configured for GEMBA-MQM judge.")
 
+    src_l = normalize_lang_code(doc.source_lang, default="zh")
+    tgt_l = normalize_lang_code(doc.target_lang, default="en")
+    src_key = src_l if src_l != tgt_l else "source"
+    tgt_key = tgt_l if src_l != tgt_l else "target"
     pairs = [
         {
             "id": s.segment_id,
             "duration_sec": round(s.target_duration_sec, 2),
-            "zh": s.source_text,
-            "en": s.translated_text,
+            src_key: s.source_text,
+            tgt_key: s.translated_text,
         }
         for s in doc.segments[:40]
     ]
+    src_name = LANGUAGE_DISPLAY_NAMES.get(src_l, doc.source_lang)
+    tgt_name = LANGUAGE_DISPLAY_NAMES.get(tgt_l, doc.target_lang)
+    if src_l == "zh" and tgt_l != "zh":
+        extra_rule = (
+            f"Standard Pinyin romanization of Chinese person/place names "
+            f"is correct and expected for {tgt_name} dubbing. "
+        )
+    elif tgt_l == "zh":
+        extra_rule = (
+            "Natural spoken Mainland Mandarin phrasing is expected; standard acronyms or "
+            "brands (like AI, LLM, API, OpenAI) are acceptable when natural in spoken Chinese. "
+        )
+    else:
+        extra_rule = ""
+
     system_prompt = (
-        "You are an expert audiovisual localization MQM judge evaluating Chinese-to-English "
+        f"You are an expert audiovisual localization MQM judge evaluating {src_name}-to-{tgt_name} "
         f"video dubbing scripts (genre: {category}). Score strictly on 0-100 MQM scale "
         "considering: accuracy, idiomatic spoken flow, emotional/dramatic tone retention, "
-        "and dubbing duration fit. Standard Pinyin romanization of Chinese person/place names "
-        "is correct and expected for English dubbing. Return ONLY valid compact JSON (no prose, "
+        f"and dubbing duration fit. {extra_rule}Return ONLY valid compact JSON (no prose, "
         "at most 5 brief errors <= 15 words each) with keys: "
         '`{"mqm_score": float, "accuracy": float, "colloquialism": float, '
         '"tone_retention": float, "dubbing_fit": float, '
@@ -166,7 +183,9 @@ def evaluate_translate(
     anomalies: list[AnomalyItem] = []
     used_gt = False
 
-    cps_budget = _TARGET_CPS_BUDGET.get(doc.target_lang, 15.5)
+    src_l = normalize_lang_code(doc.source_lang, default="zh")
+    tgt_l = normalize_lang_code(doc.target_lang, default="en")
+    cps_budget = _TARGET_CPS_BUDGET.get(tgt_l, 15.5)
     speed_ratios: list[float] = []
     over_limit = 0
     untranslated_cnt = 0
@@ -186,7 +205,7 @@ def evaluate_translate(
                 )
             )
             continue
-        if doc.target_lang != "zh" and _CJK_RE.search(txt):
+        if not is_cjk_lang(tgt_l) and _CJK_RE.search(txt):
             untranslated_cnt += 1
             anomalies.append(
                 AnomalyItem(
@@ -197,6 +216,26 @@ def evaluate_translate(
                     severity=CheckStatus.WARN,
                 )
             )
+        elif tgt_l == "zh" and src_l != "zh":
+            cjk_cnt = len(_CJK_RE.findall(txt))
+            latin_words = _LATIN_WORD_RE.findall(txt)
+            long_clauses = _LONG_EN_CLAUSE_RE.findall(txt)
+            same_as_src = (
+                len(latin_words) >= 2
+                and txt.lower() == seg.source_text.strip().lower()
+                and len(txt) >= 8
+            )
+            if (cjk_cnt == 0 and (len(latin_words) >= 3 or same_as_src)) or long_clauses:
+                untranslated_cnt += 1
+                anomalies.append(
+                    AnomalyItem(
+                        case_id=case_id,
+                        atom="translate",
+                        location=seg.segment_id,
+                        reason=f"Untranslated English text in Chinese target: {txt[:40]}",
+                        severity=CheckStatus.WARN,
+                    )
+                )
         cps = len(txt) / max(0.3, seg.target_duration_sec)
         ratio = cps / cps_budget
         speed_ratios.append(ratio)
@@ -258,7 +297,7 @@ def evaluate_translate(
         applicable = 0
         for seg in doc.segments:
             for src_term, tgt_term in effective_glossary.items():
-                if src_term in seg.source_text:
+                if glossary_term_matches_source(src_term, seg.source_text):
                     applicable += 1
                     if tgt_term.lower() in seg.translated_text.lower():
                         hits += 1
