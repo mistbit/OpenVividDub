@@ -28,11 +28,7 @@ export function SegmentedControl<T extends string>({
   return (
     <div
       role="tablist"
-      className={`inline-flex items-center rounded-full p-0.5 ${fullWidth ? "w-full" : ""} ${className}`}
-      style={{
-        background: "var(--bg-subtle)",
-        border: "1px solid var(--border-subtle)",
-      }}
+      className={`apple-segmented-track inline-flex items-center ${fullWidth ? "w-full" : ""} ${className}`}
     >
       {options.map((opt) => {
         const active = opt.value === value;
@@ -44,32 +40,25 @@ export function SegmentedControl<T extends string>({
             aria-selected={active}
             disabled={opt.disabled}
             onClick={() => !opt.disabled && onChange(opt.value)}
-            className={`relative flex items-center justify-center gap-1.5 rounded-full font-medium transition-all duration-150 select-none ${
+            className={`relative flex items-center justify-center gap-1.5 transition-all duration-150 select-none ${
               fullWidth ? "flex-1" : ""
-            } ${size === "sm" ? "px-3 py-1 text-xs" : "px-3.5 py-1.5 text-[13px]"} ${
+            } ${size === "sm" ? "px-2.5 py-1 text-xs" : "px-3.5 py-1.5 text-xs"} ${
               opt.disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer"
-            }`}
-            style={
+            } ${
               active
-                ? {
-                    background: "var(--bg-surface)",
-                    color: "var(--text-primary)",
-                    boxShadow: "0 1px 3px rgba(0, 0, 0, 0.08), 0 0 0 0.5px var(--border-subtle)",
-                  }
-                : {
-                    color: "var(--text-secondary)",
-                  }
-            }
+                ? "apple-seg-active"
+                : "text-[#6E6E73] dark:text-[#AEAEB2] font-medium hover:text-[#1D1D1F] dark:hover:text-white rounded-[8px]"
+            }`}
           >
             {opt.icon}
             <span className="truncate">{opt.label}</span>
             {opt.badge !== undefined && opt.badge !== 0 && (
               <span
-                className="tabular-nums rounded-full px-1.5 py-0.2 text-[11px] font-medium"
-                style={{
-                  background: active ? "var(--accent-soft)" : "var(--bg-hover)",
-                  color: active ? "var(--accent)" : "var(--text-secondary)",
-                }}
+                className={`tabular-nums rounded-full px-1.5 py-0.5 text-[10.5px] font-semibold leading-none ${
+                  active
+                    ? "bg-[#EAF4FF] text-[#007AFF] dark:bg-[#007AFF]/20 dark:text-[#409CFF]"
+                    : "bg-black/[0.06] dark:bg-white/[0.1] text-[#6E6E73] dark:text-[#AEAEB2]"
+                }`}
               >
                 {opt.badge}
               </span>

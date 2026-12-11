@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, Sparkles, X } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 
 export function ToastHost() {
@@ -8,35 +8,31 @@ export function ToastHost() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="pointer-events-none fixed top-16 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center gap-2">
+    <div className="pointer-events-none fixed bottom-6 right-6 z-50 flex flex-col items-end gap-2">
       {toasts.map((t) => {
         const Icon =
-          t.tone === "success" ? CheckCircle2 : t.tone === "error" ? AlertCircle : Info;
-        const iconColor =
+          t.tone === "success" ? CheckCircle2 : t.tone === "error" ? AlertCircle : Sparkles;
+        const iconClass =
           t.tone === "success"
-            ? "var(--success)"
+            ? "text-[#34C759]"
             : t.tone === "error"
-              ? "var(--danger)"
-              : "var(--accent)";
+              ? "text-[#FA2D55]"
+              : "text-[#007AFF]";
+
         return (
           <div
             key={t.id}
-            className="glass-bar pointer-events-auto flex items-center gap-2.5 rounded-full px-4 py-2 text-[13px] font-medium"
-            style={{
-              border: "1px solid var(--border-strong)",
-              boxShadow: "var(--shadow-card-hover)",
-              color: "var(--text-primary)",
-            }}
+            className="pointer-events-auto bg-[#1D1D1F] dark:bg-white text-white dark:text-[#1D1D1F] px-4 py-3 rounded-2xl shadow-xl text-xs font-semibold flex items-center gap-2.5 apple-fade max-w-sm"
           >
-            <Icon className="h-4 w-4 shrink-0" strokeWidth={2} style={{ color: iconColor }} />
-            <span>{t.text}</span>
+            <Icon className={`w-4 h-4 shrink-0 ${iconClass}`} />
+            <span className="leading-snug break-words">{t.text}</span>
             <button
               type="button"
               onClick={() => dismiss(t.id)}
-              className="ml-1 cursor-pointer rounded-full p-0.5 opacity-60 transition hover:opacity-100"
+              className="ml-1 cursor-pointer rounded-full p-0.5 opacity-60 transition hover:opacity-100 shrink-0"
               aria-label="关闭提示"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         );

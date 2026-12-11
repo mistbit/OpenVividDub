@@ -1,5 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertCircle,
+  ArrowLeft,
   FileText,
   FolderOpen,
   Play,
@@ -22,13 +24,19 @@ import { ReviewSegmentsPanel } from "../components/ReviewSegmentsPanel";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { SpeakersGlossaryPanel } from "../components/SpeakersGlossaryPanel";
 import { useAppStore } from "../store/useAppStore";
-import { formatCostCny, formatDurationCompact, languagePairBadge } from "../utils/format";
+import {
+  formatCostCny,
+  formatDurationCompact,
+  languagePairBadge,
+  solutionLabel,
+} from "../utils/format";
 
 interface StudioPageProps {
   projectId: string;
+  onBackToProjects?: () => void;
 }
 
-export function StudioPage({ projectId }: StudioPageProps) {
+export function StudioPage({ projectId, onBackToProjects }: StudioPageProps) {
   const queryClient = useQueryClient();
   const jobs = useAppStore((s) => s.jobs);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -45,7 +53,11 @@ export function StudioPage({ projectId }: StudioPageProps) {
   const [bitrateDraft, setBitrateDraft] = useState<string>("");
   const [savingRender, setSavingRender] = useState(false);
 
-  const { data: detail, isLoading: loadingDetail } = useQuery({
+  const {
+    data: detail,
+    isLoading: loadingDetail,
+    isError: detailError,
+  } = useQuery({
     queryKey: ["project", projectId],
     queryFn: () => api.getProject(projectId),
   });
@@ -53,6 +65,7 @@ export function StudioPage({ projectId }: StudioPageProps) {
   const { data: review } = useQuery({
     queryKey: ["review", projectId],
     queryFn: () => api.getReview(projectId),
+    enabled: Boolean(detail),
   });
 
   // Sync render draft when review loads
@@ -84,7 +97,8 @@ export function StudioPage({ projectId }: StudioPageProps) {
     () => jobs.filter((j) => j.project_id === projectId),
     [jobs, projectId],
   );
-  const activeJob = projectJobs.find((j) => j.status === "running" || j.status === "queued") ?? null;
+  const activeJob =
+    projectJobs.find((j) => j.status === "running" || j.status === "queued") ?? null;
   const isBusy = Boolean(activeJob);
 
   const invalidate = async () => {
@@ -211,10 +225,40 @@ export function StudioPage({ projectId }: StudioPageProps) {
     }
   };
 
-  if (loadingDetail || !detail) {
+  if (loadingDetail) {
     return (
-      <div className="mx-auto max-w-[1600px] px-5 py-12">
-        <div className="apple-card h-20 animate-pulse rounded-2xl" />
+      <div className="space-y-4">
+        <div className="apple-card h-24 rounded-2xl apple-skeleton" />
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+          <div className="xl:col-span-5 apple-card h-80 rounded-2xl apple-skeleton" />
+          <div className="xl:col-span-7 apple-card h-80 rounded-2xl apple-skeleton" />
+        </div>
+      </div>
+    );
+  }
+
+  if (detailError || !detail) {
+    return (
+      <div className="apple-card rounded-2xl p-12 text-center space-y-3">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FFEBF0] text-[#FA2D55] dark:bg-[#FA2D55]/20 dark:text-[#FF453A]">
+          <AlertCircle className="h-6 w-6" />
+        </div>
+        <h2 className="text-base font-bold text-[#1D1D1F] dark:text-white">
+          未找到该项目或加载失败
+        </h2>
+        <p className="text-xs text-[#6E6E73] dark:text-[#AEAEB2]">
+          项目 ID：{projectId} 可能已被移动或删除
+        </p>
+        {onBackToProjects && (
+          <button
+            type="button"
+            onClick={onBackToProjects}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#007AFF] text-white text-xs font-semibold cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>返回项目列表</span>
+          </button>
+        )}
       </div>
     );
   }
@@ -239,41 +283,37 @@ export function StudioPage({ projectId }: StudioPageProps) {
   };
 
   return (
-    <div className="mx-auto w-full max-w-[1600px] space-y-4 px-5 py-4">
+    <div className="space-y-4 apple-fade">
       {/* Top Pipeline Status & Action Bar */}
-      <div className="apple-card flex flex-col gap-3 rounded-2xl px-4 py-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <PipelineStepper
-              stages={detail.stages}
-              onSelectStage={(sid) => {
-                if (sid === "08_render") setActiveTab("render");
-                else if (sid === "03_transcribe" || sid === "04_translate" || sid === "05_dub" || sid === "06_mix") {
-                  setActiveTab("review");
-                } else {
-                  setActiveTab("logs");
-                }
-              }}
-            />
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2.5">
-            <span
-              className="tabular-nums rounded-full px-2.5 py-0.5 text-[11.5px] font-medium"
-              style={{
-                background: "var(--accent-soft)",
-                color: "var(--accent)",
-              }}
-            >
+      <div className="apple-card flex flex-col gap-3 rounded-2xl p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-2.5 border-b border-black/[0.05] dark:border-white/[0.06]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {onBackToProjects && (
+              <button
+                type="button"
+                onClick={onBackToProjects}
+                className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold bg-black/[0.05] dark:bg-white/[0.08] text-[#1D1D1F] dark:text-white hover:bg-black/[0.08] dark:hover:bg-white/[0.12] transition cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>项目</span>
+              </button>
+            )}
+            <h1 className="text-base font-bold tracking-tight text-[#1D1D1F] dark:text-white truncate">
+              {detail.title}
+            </h1>
+            <span className="hidden sm:inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-black/[0.05] dark:bg-white/[0.08] text-[#6E6E73] dark:text-[#AEAEB2] shrink-0">
+              {solutionLabel(detail.config.solution)}
+            </span>
+            <span className="tabular-nums rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-[#EAF4FF] text-[#007AFF] dark:bg-[#007AFF]/20 dark:text-[#409CFF] shrink-0">
               {languagePairBadge(
                 review?.source_lang ?? detail.config.source_lang,
                 review?.target_lang ?? detail.config.target_lang,
               )}
             </span>
-            <span
-              className="tabular-nums hidden text-[12px] xl:inline"
-              style={{ color: "var(--text-tertiary)" }}
-            >
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="tabular-nums hidden text-xs text-[#6E6E73] dark:text-[#AEAEB2] md:inline">
               累计 {formatDurationCompact(detail.total_elapsed_sec)} ·{" "}
               {formatCostCny(detail.estimated_cost_cny)}
             </span>
@@ -282,8 +322,7 @@ export function StudioPage({ projectId }: StudioPageProps) {
               type="button"
               onClick={() => void api.revealPath(detail.dir_path)}
               title="在 Finder 中打开项目文件夹"
-              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition"
-              style={{ background: "var(--bg-subtle)", color: "var(--text-secondary)" }}
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#6E6E73] dark:text-[#AEAEB2] hover:text-[#1D1D1F] dark:hover:text-white transition"
             >
               <FolderOpen className="h-4 w-4" />
             </button>
@@ -292,21 +331,16 @@ export function StudioPage({ projectId }: StudioPageProps) {
               <button
                 type="button"
                 onClick={() => void handleCancelActive(activeJob.job_id)}
-                className="flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium"
-                style={{ background: "var(--danger-soft)", color: "var(--danger)" }}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold bg-[#FFEBF0] text-[#FA2D55] dark:bg-[#FA2D55]/20 dark:text-[#FF453A] hover:opacity-85 transition"
               >
-                <Square className="h-3.5 w-3.5 fill-current" />
+                <Square className="h-3 w-3 fill-current" />
                 <span>停止当前任务</span>
               </button>
             ) : detail.dirty_dub_count > 0 && review?.has_dub ? (
               <button
                 type="button"
                 onClick={() => void handleRedubSegments(detail.dirty_dub_segment_ids, true)}
-                className="flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium text-white transition active:scale-[0.98]"
-                style={{
-                  background: "var(--accent)",
-                  boxShadow: "0 2px 8px rgba(0, 113, 227, 0.28)",
-                }}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#007AFF] hover:bg-[#0062CC] px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition active:scale-[0.98]"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 <span>重配已改 {detail.dirty_dub_count} 句并出片</span>
@@ -315,11 +349,7 @@ export function StudioPage({ projectId }: StudioPageProps) {
               <button
                 type="button"
                 onClick={() => void handleStartPipeline(null)}
-                className="flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium text-white transition active:scale-[0.98]"
-                style={{
-                  background: "var(--accent)",
-                  boxShadow: "0 2px 8px rgba(0, 113, 227, 0.28)",
-                }}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#007AFF] hover:bg-[#0062CC] px-4 py-1.5 text-xs font-semibold text-white shadow-xs transition active:scale-[0.98]"
               >
                 <Play className="h-3.5 w-3.5 fill-current" />
                 <span>
@@ -334,11 +364,7 @@ export function StudioPage({ projectId }: StudioPageProps) {
               <button
                 type="button"
                 onClick={() => void handleStartPipeline(null)}
-                className="flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-medium transition"
-                style={{
-                  background: "var(--bg-subtle)",
-                  color: "var(--text-primary)",
-                }}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold bg-black/[0.05] dark:bg-white/[0.08] text-[#1D1D1F] dark:text-white hover:bg-black/[0.08] dark:hover:bg-white/[0.12] transition"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 <span>重新检查 / 导出</span>
@@ -347,32 +373,37 @@ export function StudioPage({ projectId }: StudioPageProps) {
           </div>
         </div>
 
+        <PipelineStepper
+          stages={detail.stages}
+          onSelectStage={(sid) => {
+            if (sid === "08_render") setActiveTab("render");
+            else if (
+              sid === "03_transcribe" ||
+              sid === "04_translate" ||
+              sid === "05_dub" ||
+              sid === "06_mix"
+            ) {
+              setActiveTab("review");
+            } else {
+              setActiveTab("logs");
+            }
+          }}
+        />
+
         {/* Live Progress Strip When Running */}
         {activeJob && (
-          <div
-            className="flex items-center gap-3 pt-2.5 text-[12px]"
-            style={{ borderTop: "1px solid var(--border-subtle)" }}
-          >
-            <span
-              className="animate-pulse-dot h-2 w-2 shrink-0 rounded-full"
-              style={{ background: "var(--accent)" }}
-            />
-            <span className="truncate font-medium" style={{ color: "var(--accent)" }}>
+          <div className="flex items-center gap-3 pt-2.5 text-xs border-t border-black/[0.05] dark:border-white/[0.06]">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[#007AFF] animate-pulse" />
+            <span className="truncate font-semibold text-[#007AFF] dark:text-[#409CFF]">
               {activeJob.message}
             </span>
-            <div
-              className="h-1.5 max-w-[260px] flex-1 overflow-hidden rounded-full"
-              style={{ background: "var(--bg-subtle)" }}
-            >
+            <div className="h-1.5 max-w-[260px] flex-1 overflow-hidden rounded-full bg-[#F5F5F7] dark:bg-[#1C1C1E]">
               <div
-                className="h-full rounded-full transition-all duration-300"
-                style={{
-                  width: `${Math.max(4, Math.round(activeJob.progress * 100))}%`,
-                  background: "var(--accent)",
-                }}
+                className="h-full rounded-full bg-[#007AFF] transition-all duration-300"
+                style={{ width: `${Math.max(4, Math.round(activeJob.progress * 100))}%` }}
               />
             </div>
-            <span className="tabular-nums font-medium" style={{ color: "var(--text-secondary)" }}>
+            <span className="tabular-nums font-semibold text-[#6E6E73] dark:text-[#AEAEB2]">
               {Math.round(activeJob.progress * 100)}%
             </span>
           </div>
@@ -380,9 +411,9 @@ export function StudioPage({ projectId }: StudioPageProps) {
       </div>
 
       {/* Main Split Workbench (Left Sticky Preview + Right Review/Render/Logs) */}
-      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
         {/* Left Column: Video Preview + Speakers & Glossary */}
-        <div className="space-y-4 lg:sticky lg:top-[72px] lg:col-span-5">
+        <div className="space-y-4 xl:sticky xl:top-0 xl:col-span-5">
           <MediaPreviewPlayer
             ref={playerRef}
             tracks={review?.media_tracks ?? detail.media_tracks}
@@ -411,8 +442,8 @@ export function StudioPage({ projectId }: StudioPageProps) {
         </div>
 
         {/* Right Column: Segmented Tabs */}
-        <div className="space-y-3.5 lg:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="space-y-3.5 xl:col-span-7">
+          <div className="apple-card rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2">
             <SegmentedControl
               value={activeTab}
               onChange={setActiveTab}
@@ -420,24 +451,24 @@ export function StudioPage({ projectId }: StudioPageProps) {
                 {
                   value: "review",
                   label: "文本与配音审校",
-                  icon: <FileText className="h-3.5 w-3.5" strokeWidth={1.8} />,
+                  icon: <FileText className="h-3.5 w-3.5" strokeWidth={1.9} />,
                   badge: review?.segments.length ?? 0,
                 },
                 {
                   value: "render",
                   label: "字幕样式与导出",
-                  icon: <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.8} />,
+                  icon: <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.9} />,
                 },
                 {
                   value: "logs",
                   label: "运行日志与产物",
-                  icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.8} />,
+                  icon: <Terminal className="h-3.5 w-3.5" strokeWidth={1.9} />,
                   badge: activeJob ? "运行中" : undefined,
                 },
               ]}
             />
 
-            <span className="hidden text-[11.5px] sm:inline" style={{ color: "var(--text-tertiary)" }}>
+            <span className="hidden text-[11px] text-[#86868B] dark:text-[#8E8E93] sm:inline">
               空格键 播放/暂停 · ⌘S 保存修改
             </span>
           </div>

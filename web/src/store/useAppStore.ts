@@ -1,17 +1,42 @@
 import { create } from "zustand";
 import type { JobRecord } from "../api/types";
 
-export type ThemeMode = "system" | "light" | "dark";
-
 export interface ToastMessage {
   id: string;
   tone: "info" | "success" | "error";
   text: string;
 }
 
+const THEME_STORAGE_KEY = "ovd_studio_theme";
+
+function getInitialIsDarkMode(): boolean {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "dark") return true;
+    if (saved === "light") return false;
+    const legacy = localStorage.getItem("ovd-theme");
+    if (legacy === "dark") return true;
+    if (legacy === "light") return false;
+  } catch {
+    // ignore storage failures
+  }
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+}
+
+export function applyDarkClassToDom(isDark: boolean) {
+  document.documentElement.classList.toggle("dark", isDark);
+  document.documentElement.style.colorScheme = isDark ? "dark" : "light";
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, isDark ? "dark" : "light");
+  } catch {
+    // ignore storage failures
+  }
+}
+
 interface AppState {
-  theme: ThemeMode;
-  setTheme: (mode: ThemeMode) => void;
+  isDarkMode: boolean;
+  setDarkMode: (dark: boolean) => void;
+  toggleTheme: () => void;
   jobs: JobRecord[];
   setJobs: (jobs: JobRecord[]) => void;
   upsertJob: (job: JobRecord) => void;
@@ -21,40 +46,25 @@ interface AppState {
   dismissToast: (id: string) => void;
 }
 
-function getInitialTheme(): ThemeMode {
-  try {
-    const saved = localStorage.getItem("ovd-theme");
-    if (saved === "light" || saved === "dark" || saved === "system") return saved;
-  } catch {
-    // ignore
-  }
-  return "system";
-}
-
-export function applyThemeToDom(mode: ThemeMode) {
-  const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
-  const resolved = mode === "system" ? (prefersDark ? "dark" : "light") : mode;
-  document.documentElement.setAttribute("data-theme", resolved);
-}
-
 export const useAppStore = create<AppState>((set) => ({
-  theme: getInitialTheme(),
-  setTheme: (mode) => {
-    try {
-      localStorage.setItem("ovd-theme", mode);
-    } catch {
-      // ignore
-    }
-    applyThemeToDom(mode);
-    set({ theme: mode });
+  isDarkMode: getInitialIsDarkMode(),
+  setDarkMode: (dark) => {
+    applyDarkClassToDom(dark);
+    set({ isDarkMode: dark });
   },
+  toggleTheme: () =>
+    set((state) => {
+      const next = !state.isDarkMode;
+      applyDarkClassToDom(next);
+      return { isDarkMode: next };
+    }),
   jobs: [],
   setJobs: (jobs) => set({ jobs }),
   upsertJob: (job) =>
     set((state) => {
       const idx = state.jobs.findIndex((j) => j.job_id === job.job_id);
       if (idx === -1) {
-        return { jobs: [job, ...state.jobs].slice(0, 30) };
+        return { jobs: [job, ...state.jobs].slice(0, 50) };
       }
       const next = [...state.jobs];
       next[idx] = job;
@@ -78,7 +88,7 @@ export const useAppStore = create<AppState>((set) => ({
     set((state) => ({ toasts: [...state.toasts.slice(-2), { id, tone, text }] }));
     window.setTimeout(() => {
       set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) }));
-    }, 3400);
+    }, 3500);
   },
   dismissToast: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
 }));

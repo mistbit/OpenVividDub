@@ -33,61 +33,54 @@ export function PipelineStepper({ stages, onSelectStage }: PipelineStepperProps)
         const prev = idx > 0 ? stages[idx - 1] : null;
         const showBranchDivider = prev && prev.branch !== st.branch && st.branch === "video";
 
-        const badgeStyles = (() => {
+        const badge = (() => {
           switch (st.status) {
             case "completed":
               return {
-                bg: "var(--success-soft)",
-                fg: "var(--success)",
-                border: "transparent",
+                className:
+                  "bg-[#EAF7ED] text-[#248A3D] dark:bg-[#34C759]/20 dark:text-[#34C759] border-transparent",
                 Icon: Check,
               };
             case "running":
               return {
-                bg: "var(--accent-soft)",
-                fg: "var(--accent)",
-                border: "var(--accent)",
+                className:
+                  "bg-[#EAF4FF] text-[#007AFF] dark:bg-[#007AFF]/20 dark:text-[#409CFF] border-[#007AFF]/40",
                 Icon: Loader2,
               };
             case "stale":
               return {
-                bg: "var(--warning-soft)",
-                fg: "var(--warning)",
-                border: "rgba(234, 134, 0, 0.32)",
+                className:
+                  "bg-[#FFF4E5] text-[#B25000] dark:bg-[#FF9500]/20 dark:text-[#FFB340] border-[#FF9500]/35",
                 Icon: RefreshCw,
               };
             case "failed":
               return {
-                bg: "var(--danger-soft)",
-                fg: "var(--danger)",
-                border: "var(--danger)",
+                className:
+                  "bg-[#FFEBF0] text-[#FA2D55] dark:bg-[#FA2D55]/20 dark:text-[#FF453A] border-[#FA2D55]/45",
                 Icon: AlertCircle,
               };
             case "skipped":
               return {
-                bg: "var(--bg-subtle)",
-                fg: "var(--text-tertiary)",
-                border: "transparent",
+                className:
+                  "bg-black/[0.04] dark:bg-white/[0.06] text-[#86868B] dark:text-[#8E8E93] border-transparent",
                 Icon: Minus,
               };
             default:
               return {
-                bg: "var(--bg-surface)",
-                fg: "var(--text-secondary)",
-                border: "var(--border-subtle)",
+                className:
+                  "apple-subcard text-[#6E6E73] dark:text-[#AEAEB2]",
                 Icon: Clock,
               };
           }
         })();
 
-        const Icon = badgeStyles.Icon;
+        const Icon = badge.Icon;
 
         return (
           <div key={st.stage_id} className="flex shrink-0 items-center gap-1.5">
             {showBranchDivider && (
               <div
-                className="mx-0.5 h-3.5 w-px"
-                style={{ background: "var(--border-strong)" }}
+                className="mx-0.5 h-3.5 w-px bg-black/[0.12] dark:bg-white/[0.15]"
                 title="画面硬字幕处理分支"
               />
             )}
@@ -97,12 +90,7 @@ export function PipelineStepper({ stages, onSelectStage }: PipelineStepperProps)
               title={`${st.label}${st.summary ? ` · ${st.summary}` : ""}${
                 st.elapsed_sec != null ? ` · 耗时 ${formatDurationCompact(st.elapsed_sec)}` : ""
               }`}
-              className="group flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-medium transition hover:opacity-85"
-              style={{
-                background: badgeStyles.bg,
-                color: badgeStyles.fg,
-                border: `1px solid ${badgeStyles.border}`,
-              }}
+              className={`group flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-semibold transition hover:opacity-85 ${badge.className}`}
             >
               <Icon
                 className={`h-3 w-3 shrink-0 ${st.status === "running" ? "animate-spin" : ""}`}

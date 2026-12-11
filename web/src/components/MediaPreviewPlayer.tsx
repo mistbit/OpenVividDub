@@ -75,14 +75,12 @@ export const MediaPreviewPlayer = forwardRef<MediaPreviewHandle, MediaPreviewPla
     const [duration, setDuration] = useState(0);
     const [muted, setMuted] = useState(false);
 
-    // Sync subtitle overlay visibility when final video burn mode changes
     useEffect(() => {
       if (videoTrack === "final") {
         setShowSubOverlay(!finalVideoHasBurnedSubs);
       }
     }, [finalVideoHasBurnedSubs, videoTrack]);
 
-    // Keep track selection valid when artifacts appear/change
     useEffect(() => {
       if (videoTrack === "final" && !tracks.final_video) {
         setVideoTrack(tracks.clean_video ? "clean" : "source");
@@ -140,7 +138,6 @@ export const MediaPreviewPlayer = forwardRef<MediaPreviewHandle, MediaPreviewPla
       },
     }));
 
-    // Sync mute / external audio playback with video element
     useEffect(() => {
       const v = videoRef.current;
       const a = extAudioRef.current;
@@ -169,7 +166,6 @@ export const MediaPreviewPlayer = forwardRef<MediaPreviewHandle, MediaPreviewPla
         pendingSeekRef.current = { time: v.currentTime, play: !v.paused };
       }
       setVideoTrack(next);
-      // Avoid double subtitles on burned final video; keep overlay on external-sub final video
       if (next === "final") {
         setShowSubOverlay(!finalVideoHasBurnedSubs);
       } else {
@@ -223,7 +219,7 @@ export const MediaPreviewPlayer = forwardRef<MediaPreviewHandle, MediaPreviewPla
       <div className="apple-card overflow-hidden rounded-2xl">
         {/* Video Canvas (Always Neutral Cinema Dark) */}
         <div
-          className="relative flex w-full items-center justify-center overflow-hidden bg-[#0c0d10]"
+          className="relative flex w-full items-center justify-center overflow-hidden bg-[#0C0D10]"
           style={{ aspectRatio: isPortrait ? "4 / 5" : "16 / 9", maxHeight: "420px" }}
         >
           {videoSrc ? (
@@ -267,7 +263,7 @@ export const MediaPreviewPlayer = forwardRef<MediaPreviewHandle, MediaPreviewPla
               className="h-full w-full cursor-pointer object-contain"
             />
           ) : (
-            <div className="flex flex-col items-center gap-2 text-zinc-500">
+            <div className="flex flex-col items-center gap-2 text-[#8E8E93]">
               <Film className="h-8 w-8 opacity-60" strokeWidth={1.5} />
               <span className="text-xs">暂无可预览的视频画面</span>
             </div>
@@ -292,34 +288,36 @@ export const MediaPreviewPlayer = forwardRef<MediaPreviewHandle, MediaPreviewPla
           )}
 
           {/* Live WYSIWYG Subtitle Overlay */}
-          {showSubOverlay && activeSegment && (activeSegment.translated_text || activeSegment.source_text) && (
-            <div
-              className="pointer-events-none absolute inset-x-4 flex justify-center text-center"
-              style={{ bottom: `${Math.max(4, Math.min(28, marginBottomPct))}%` }}
-            >
+          {showSubOverlay &&
+            activeSegment &&
+            (activeSegment.translated_text || activeSegment.source_text) && (
               <div
-                className="max-w-[92%] rounded-lg px-3 py-1.5 leading-snug text-white"
-                style={{
-                  background: boxBackdrop ? "rgba(0, 0, 0, 0.68)" : "transparent",
-                  textShadow: boxBackdrop
-                    ? "none"
-                    : "0 1px 4px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.95)",
-                }}
+                className="pointer-events-none absolute inset-x-4 flex justify-center text-center"
+                style={{ bottom: `${Math.max(4, Math.min(28, marginBottomPct))}%` }}
               >
-                <div style={{ fontSize: `${previewFontPx}px`, fontWeight: 600 }}>
-                  {activeSegment.translated_text || activeSegment.source_text}
-                </div>
-                {bilingual && activeSegment.translated_text && activeSegment.source_text && (
-                  <div
-                    className="mt-0.5 text-[#ffe9b3]"
-                    style={{ fontSize: `${Math.max(11, Math.round(previewFontPx * 0.78))}px` }}
-                  >
-                    {activeSegment.source_text}
+                <div
+                  className="max-w-[92%] rounded-lg px-3 py-1.5 leading-snug text-white"
+                  style={{
+                    background: boxBackdrop ? "rgba(0, 0, 0, 0.68)" : "transparent",
+                    textShadow: boxBackdrop
+                      ? "none"
+                      : "0 1px 4px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.95)",
+                  }}
+                >
+                  <div style={{ fontSize: `${previewFontPx}px`, fontWeight: 600 }}>
+                    {activeSegment.translated_text || activeSegment.source_text}
                   </div>
-                )}
+                  {bilingual && activeSegment.translated_text && activeSegment.source_text && (
+                    <div
+                      className="mt-0.5 text-[#ffe9b3]"
+                      style={{ fontSize: `${Math.max(11, Math.round(previewFontPx * 0.78))}px` }}
+                    >
+                      {activeSegment.source_text}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
           {/* Subtle Top-Right Track Indicator */}
           {videoSrc && (
@@ -339,14 +337,13 @@ export const MediaPreviewPlayer = forwardRef<MediaPreviewHandle, MediaPreviewPla
         </div>
 
         {/* Playback Controls + Scrubber */}
-        <div className="space-y-3 p-3.5">
-          <div className="flex items-center gap-3">
+        <div className="space-y-3 p-4">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               disabled={!videoSrc}
               onClick={handlePlayPause}
-              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-white transition active:scale-95 disabled:opacity-40"
-              style={{ background: "var(--accent)" }}
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#007AFF] hover:bg-[#0062CC] text-white transition active:scale-95 disabled:opacity-40 shadow-xs"
               aria-label={isPlaying ? "暂停" : "播放"}
             >
               {isPlaying ? (
@@ -356,10 +353,7 @@ export const MediaPreviewPlayer = forwardRef<MediaPreviewHandle, MediaPreviewPla
               )}
             </button>
 
-            <span
-              className="tabular-nums w-12 text-right text-[12px] font-medium"
-              style={{ color: "var(--text-secondary)" }}
-            >
+            <span className="tabular-nums w-12 text-right text-xs font-semibold text-[#6E6E73] dark:text-[#AEAEB2]">
               {formatTimecode(currentTime)}
             </span>
 
@@ -377,13 +371,10 @@ export const MediaPreviewPlayer = forwardRef<MediaPreviewHandle, MediaPreviewPla
                 }
                 onTimeUpdate(next);
               }}
-              className="h-1.5 flex-1 cursor-pointer accent-[var(--accent)]"
+              className="h-1.5 flex-1 cursor-pointer accent-[#007AFF]"
             />
 
-            <span
-              className="tabular-nums w-12 text-[12px]"
-              style={{ color: "var(--text-tertiary)" }}
-            >
+            <span className="tabular-nums w-12 text-xs text-[#86868B] dark:text-[#8E8E93]">
               {formatTimecode(duration)}
             </span>
 
@@ -391,11 +382,11 @@ export const MediaPreviewPlayer = forwardRef<MediaPreviewHandle, MediaPreviewPla
               type="button"
               onClick={() => setShowSubOverlay((v) => !v)}
               title={showSubOverlay ? "隐藏实时字幕预览层" : "开启实时字幕预览层"}
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition"
-              style={{
-                background: showSubOverlay ? "var(--accent-soft)" : "var(--bg-subtle)",
-                color: showSubOverlay ? "var(--accent)" : "var(--text-secondary)",
-              }}
+              className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition ${
+                showSubOverlay
+                  ? "bg-[#EAF4FF] text-[#007AFF] dark:bg-[#007AFF]/20 dark:text-[#409CFF]"
+                  : "bg-black/[0.05] dark:bg-white/[0.08] text-[#6E6E73] dark:text-[#AEAEB2]"
+              }`}
             >
               <Captions className="h-3.5 w-3.5" />
             </button>
@@ -404,8 +395,7 @@ export const MediaPreviewPlayer = forwardRef<MediaPreviewHandle, MediaPreviewPla
               type="button"
               onClick={() => setMuted((m) => !m)}
               title={muted ? "取消静音" : "静音"}
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition"
-              style={{ background: "var(--bg-subtle)", color: "var(--text-secondary)" }}
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#6E6E73] dark:text-[#AEAEB2] hover:text-[#1D1D1F] dark:hover:text-white transition"
             >
               {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
             </button>
@@ -414,20 +404,16 @@ export const MediaPreviewPlayer = forwardRef<MediaPreviewHandle, MediaPreviewPla
               type="button"
               onClick={() => videoRef.current?.requestFullscreen?.()}
               title="全屏预览"
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition"
-              style={{ background: "var(--bg-subtle)", color: "var(--text-secondary)" }}
+              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#6E6E73] dark:text-[#AEAEB2] hover:text-[#1D1D1F] dark:hover:text-white transition"
             >
               <Maximize2 className="h-3.5 w-3.5" />
             </button>
           </div>
 
           {/* Video Source & Audio Stem Switchers */}
-          <div
-            className="flex flex-col gap-2 pt-2.5"
-            style={{ borderTop: "1px solid var(--border-subtle)" }}
-          >
+          <div className="flex flex-col gap-2 pt-3 border-t border-black/[0.05] dark:border-white/[0.06]">
             <div className="flex items-center justify-between gap-2">
-              <span className="shrink-0 text-[11.5px] font-medium" style={{ color: "var(--text-tertiary)" }}>
+              <span className="shrink-0 text-[11.5px] font-medium text-[#6E6E73] dark:text-[#AEAEB2]">
                 画面源
               </span>
               <SegmentedControl
@@ -443,7 +429,7 @@ export const MediaPreviewPlayer = forwardRef<MediaPreviewHandle, MediaPreviewPla
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <span className="shrink-0 text-[11.5px] font-medium" style={{ color: "var(--text-tertiary)" }}>
+              <span className="shrink-0 text-[11.5px] font-medium text-[#6E6E73] dark:text-[#AEAEB2]">
                 音轨监听
               </span>
               <SegmentedControl

@@ -1,173 +1,160 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   color-scheme: light;
-  --bg-canvas: #f5f5f7;
-  --bg-surface: #ffffff;
-  --bg-surface-elevated: rgba(255, 255, 255, 0.82);
-  --bg-subtle: #efeff2;
-  --bg-hover: rgba(0, 0, 0, 0.04);
-  --border-subtle: rgba(0, 0, 0, 0.075);
-  --border-strong: rgba(0, 0, 0, 0.14);
-  --text-primary: #1d1d1f;
-  --text-secondary: #6e6e73;
-  --text-tertiary: #86868b;
-  --accent: #0071e3;
-  --accent-hover: #0077ed;
-  --accent-soft: rgba(0, 113, 227, 0.09);
-  --accent-ring: rgba(0, 113, 227, 0.25);
-  --success: #188038;
-  --success-soft: rgba(24, 128, 56, 0.1);
-  --warning: #b06000;
-  --warning-soft: rgba(234, 134, 0, 0.12);
-  --danger: #c5221f;
-  --danger-soft: rgba(197, 34, 31, 0.1);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.03), 0 6px 20px rgba(0, 0, 0, 0.035);
-  --shadow-card-hover: 0 2px 6px rgba(0, 0, 0, 0.05), 0 14px 32px rgba(0, 0, 0, 0.065);
-  --shadow-sheet: 0 24px 64px rgba(0, 0, 0, 0.18), 0 2px 10px rgba(0, 0, 0, 0.08);
 }
 
-:root[data-theme="dark"] {
+.dark {
   color-scheme: dark;
-  --bg-canvas: #111214;
-  --bg-surface: #1b1c1f;
-  --bg-surface-elevated: rgba(27, 28, 31, 0.82);
-  --bg-subtle: #25272c;
-  --bg-hover: rgba(255, 255, 255, 0.06);
-  --border-subtle: rgba(255, 255, 255, 0.085);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --text-primary: #f5f5f7;
-  --text-secondary: #a1a1a6;
-  --text-tertiary: #78787d;
-  --accent: #2997ff;
-  --accent-hover: #40a4ff;
-  --accent-soft: rgba(41, 151, 255, 0.15);
-  --accent-ring: rgba(41, 151, 255, 0.32);
-  --success: #34c759;
-  --success-soft: rgba(52, 199, 89, 0.15);
-  --warning: #ff9f0a;
-  --warning-soft: rgba(255, 159, 10, 0.16);
-  --danger: #ff453a;
-  --danger-soft: rgba(255, 69, 58, 0.16);
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.28);
-  --shadow-card-hover: 0 4px 12px rgba(0, 0, 0, 0.45), 0 16px 36px rgba(0, 0, 0, 0.36);
-  --shadow-sheet: 0 24px 72px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
 @layer base {
-  html,
   body {
-    margin: 0;
-    padding: 0;
-    background-color: var(--bg-canvas);
-    color: var(--text-primary);
-    font-family:
-      -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC",
-      "Hiragino Sans GB", "Helvetica Neue", "Inter", sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+    font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    letter-spacing: -0.008em;
-  }
-
-  * {
-    border-color: var(--border-subtle);
+    letter-spacing: -0.011em;
   }
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+/* Apple HIG Surface & Glass Tokens */
+.apple-glass {
+  background: rgba(246, 246, 248, 0.86);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
 }
 
-.glass-bar {
-  background: var(--bg-surface-elevated);
-  backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
+.dark .apple-glass {
+  background: rgba(28, 28, 30, 0.86);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
 }
 
 .apple-card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-card);
-  transition:
-    box-shadow 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    border-color 180ms ease;
+  background: #FFFFFF;
+  border: 1px solid rgba(0, 0, 0, 0.055);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.02), 0 6px 20px rgba(0, 0, 0, 0.025);
 }
 
-.apple-card-interactive:hover {
-  box-shadow: var(--shadow-card-hover);
-  border-color: var(--border-strong);
-  transform: translateY(-1px);
+.dark .apple-card {
+  background: #2C2C2E;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24), 0 8px 24px rgba(0, 0, 0, 0.28);
 }
 
-.apple-list-row {
-  transition: background-color 140ms ease;
+.apple-drawer {
+  background: #FFFFFF;
+  border-left: 1px solid rgba(0, 0, 0, 0.07);
+  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.14);
 }
 
-.apple-list-row:hover {
-  background-color: var(--bg-hover);
+.dark .apple-drawer {
+  background: #1C1C1E;
+  border-left: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: -12px 0 48px rgba(0, 0, 0, 0.45);
 }
 
-.apple-list-row:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+.apple-drawer-header {
+  background: #FBFBFD;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
 }
 
-.apple-icon-btn {
-  color: var(--text-tertiary);
-  transition:
-    background-color 140ms ease,
-    color 140ms ease;
+.dark .apple-drawer-header {
+  background: #242426;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
 }
 
-.apple-icon-btn:hover:not(:disabled) {
-  background-color: var(--bg-subtle);
-  color: var(--text-primary);
+.apple-table-head {
+  background: #FBFBFD;
+  color: #6E6E73;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
 }
 
-.apple-icon-btn-danger {
-  color: var(--text-tertiary);
-  transition:
-    background-color 140ms ease,
-    color 140ms ease;
+.dark .apple-table-head {
+  background: #242426;
+  color: #AEAEB2;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
 }
 
-.apple-icon-btn-danger:hover:not(:disabled) {
-  background-color: var(--danger-soft);
-  color: var(--danger);
+.apple-segmented-track {
+  background: rgba(118, 118, 128, 0.12);
+  border-radius: 10px;
+  padding: 2px;
 }
 
-.apple-page-btn {
-  color: var(--text-secondary);
-  transition:
-    background-color 140ms ease,
-    color 140ms ease,
-    border-color 140ms ease;
+.dark .apple-segmented-track {
+  background: rgba(118, 118, 128, 0.26);
 }
 
-.apple-page-btn:hover:not(:disabled) {
-  background-color: var(--bg-hover);
-  color: var(--text-primary);
+.apple-seg-active {
+  background: #FFFFFF;
+  color: #1D1D1F;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 1px rgba(0, 0, 0, 0.04);
+  font-weight: 600;
+  border-radius: 8px;
 }
 
-.apple-input {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-primary);
-  transition:
-    border-color 150ms ease,
-    box-shadow 150ms ease,
-    background-color 150ms ease;
+.dark .apple-seg-active {
+  background: #636366;
+  color: #FFFFFF;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
 
-.apple-input:hover {
-  border-color: var(--border-strong);
+@layer components {
+  .apple-subcard {
+    background: #F5F5F7;
+    border: 1px solid rgba(0, 0, 0, 0.045);
+  }
+
+  .dark .apple-subcard {
+    background: #1E1E20;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+  }
+
+  .apple-input {
+    background: #F5F5F7;
+    color: #1D1D1F;
+    border: 1px solid rgba(0, 0, 0, 0.07);
+  }
+
+  .dark .apple-input {
+    background: #1C1C1E;
+    color: #FFFFFF;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+  }
+
+  .apple-skeleton {
+    background: linear-gradient(90deg, rgba(118, 118, 128, 0.08), rgba(118, 118, 128, 0.16), rgba(118, 118, 128, 0.08));
+    background-size: 200% 100%;
+    animation: appleShimmer 1.4s ease-in-out infinite;
+  }
 }
 
-.apple-input:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-ring);
+/* Spring Fade Transitions */
+.apple-fade {
+  animation: appleFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes appleFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.996) translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes appleShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
 }
 
 /* Subtle macOS-like scrollbars */
@@ -181,26 +168,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(128, 128, 136, 0.26);
+  background: rgba(128, 128, 136, 0.24);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 128, 136, 0.45);
-}
-
-@keyframes pulse-dot {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.45;
-    transform: scale(0.86);
-  }
-}
-
-.animate-pulse-dot {
-  animation: pulse-dot 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  background: rgba(128, 128, 136, 0.42);
 }

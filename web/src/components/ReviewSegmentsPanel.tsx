@@ -39,12 +39,10 @@ function AutoGrowTextarea({
   value,
   onChange,
   className,
-  style,
 }: {
   value: string;
   onChange: (val: string) => void;
   className?: string;
-  style?: React.CSSProperties;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
 
@@ -62,7 +60,6 @@ function AutoGrowTextarea({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       className={`${className ?? ""} resize-none overflow-hidden`}
-      style={style}
     />
   );
 }
@@ -177,7 +174,6 @@ export function ReviewSegmentsPanel({
   };
 
   const handleSingleRedub = async (segId: string) => {
-    // Auto-save unsaved edits for this segment before redubbing
     const d = drafts[segId];
     if (d) {
       await onSavePatches([{ segment_id: segId, ...d }]);
@@ -253,31 +249,32 @@ export function ReviewSegmentsPanel({
   if (segments.length === 0) {
     return (
       <div className="apple-card flex flex-col items-center justify-center rounded-2xl px-6 py-16 text-center">
-        <Sparkles className="mb-3 h-7 w-7 opacity-40" strokeWidth={1.6} />
-        <p className="text-[14px] font-medium">尚未生成转写与翻译文本</p>
-        <p className="mt-1 text-[12.5px]" style={{ color: "var(--text-secondary)" }}>
-          点击顶部「开始运行」执行至转写/翻译阶段后，即可在此逐句审校、调优译文与局部重配音。
+        <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-[#EAF4FF] dark:bg-[#007AFF]/15 text-[#007AFF] dark:text-[#409CFF]">
+          <Sparkles className="h-5 w-5" strokeWidth={1.8} />
+        </div>
+        <p className="text-sm font-bold text-[#1D1D1F] dark:text-white">
+          尚未生成转写与翻译文本
+        </p>
+        <p className="mt-1 text-xs text-[#6E6E73] dark:text-[#AEAEB2]">
+          点击顶部「开始运行流水线」执行至转写/翻译阶段后，即可在此逐句审校、调优译文与局部重配音。
         </p>
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      {/* Sticky Toolbar */}
-      <div className="apple-card flex flex-col gap-2.5 rounded-2xl p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex flex-col gap-3.5">
+      {/* Filter & Actions Toolbar */}
+      <div className="apple-card flex flex-col gap-3 rounded-2xl p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="relative min-w-[180px] flex-1">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2"
-              style={{ color: "var(--text-tertiary)" }}
-            />
+            <Search className="pointer-events-none absolute top-1/2 left-3 w-3.5 h-3.5 -translate-y-1/2 text-[#86868B]" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={`搜索 ${segments.length} 条台词原文或译文…`}
-              className="apple-input w-full rounded-full py-1.5 pr-3 pl-8 text-[12.5px]"
+              className="apple-input w-full rounded-xl py-1.5 pr-3 pl-8 text-xs outline-none focus:ring-2 focus:ring-[#007AFF]/30 placeholder-[#86868B]"
             />
           </div>
 
@@ -296,7 +293,7 @@ export function ReviewSegmentsPanel({
             <select
               value={speakerFilter}
               onChange={(e) => setSpeakerFilter(e.target.value)}
-              className="apple-input rounded-full px-3 py-1 text-[12px]"
+              className="apple-input rounded-xl px-3 py-1.5 text-xs font-semibold outline-none cursor-pointer"
             >
               <option value="all">全部说话人</option>
               {speakers.map((sp) => (
@@ -308,19 +305,15 @@ export function ReviewSegmentsPanel({
           )}
         </div>
 
-        {/* Save / Batch Redub / Remix Action Strip */}
         {(unsavedPatches.length > 0 || pendingRedubCount > 0 || hasDub) && (
-          <div
-            className="flex flex-wrap items-center justify-between gap-2 pt-2"
-            style={{ borderTop: "1px solid var(--border-subtle)" }}
-          >
-            <div className="text-[12px]" style={{ color: "var(--text-secondary)" }}>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-black/[0.05] dark:border-white/[0.06]">
+            <div className="text-xs text-[#6E6E73] dark:text-[#AEAEB2]">
               {unsavedPatches.length > 0 ? (
-                <span style={{ color: "var(--accent)", fontWeight: 500 }}>
+                <span className="font-semibold text-[#007AFF] dark:text-[#409CFF]">
                   {unsavedPatches.length} 处修改未保存（⌘S 快速保存）
                 </span>
               ) : pendingRedubCount > 0 ? (
-                <span style={{ color: "var(--warning)", fontWeight: 500 }}>
+                <span className="font-semibold text-[#B25000] dark:text-[#FFB340]">
                   {pendingRedubCount} 句译文已修改，批量重配只需加载一次本地模型
                 </span>
               ) : (
@@ -328,14 +321,13 @@ export function ReviewSegmentsPanel({
               )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {unsavedPatches.length > 0 && (
                 <button
                   type="button"
                   disabled={saving}
                   onClick={() => void handleSave()}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1 text-[12.5px] font-medium text-white transition disabled:opacity-50"
-                  style={{ background: "var(--accent)" }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#007AFF] hover:bg-[#0062CC] px-3.5 py-1.5 text-xs font-semibold text-white transition disabled:opacity-50 shadow-xs"
                 >
                   {saving ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -351,12 +343,7 @@ export function ReviewSegmentsPanel({
                   type="button"
                   disabled={isBusy}
                   onClick={() => void handleBatchRedub()}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1 text-[12.5px] font-medium transition disabled:opacity-45"
-                  style={{
-                    background: "var(--warning-soft)",
-                    color: "var(--warning)",
-                    border: "1px solid rgba(234, 134, 0, 0.25)",
-                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold bg-[#FFF4E5] text-[#B25000] dark:bg-[#FF9500]/20 dark:text-[#FFB340] border border-[#FF9500]/25 transition disabled:opacity-45 hover:opacity-90"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                   <span>重配已改 {pendingRedubCount} 句并更新成片</span>
@@ -368,11 +355,7 @@ export function ReviewSegmentsPanel({
                   type="button"
                   disabled={isBusy}
                   onClick={() => void onRemixAndRender()}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-medium transition disabled:opacity-45"
-                  style={{
-                    background: "var(--bg-subtle)",
-                    color: "var(--text-primary)",
-                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold bg-black/[0.05] dark:bg-white/[0.08] text-[#1D1D1F] dark:text-white hover:bg-black/[0.08] dark:hover:bg-white/[0.12] transition disabled:opacity-45"
                 >
                   <Volume2 className="h-3.5 w-3.5" />
                   <span>重新混音与渲染</span>
@@ -384,7 +367,7 @@ export function ReviewSegmentsPanel({
       </div>
 
       {/* Segment Cards List */}
-      <div className="space-y-2.5 pb-8">
+      <div className="space-y-2.5 pb-6">
         {filtered.map((seg) => {
           const d = drafts[seg.segment_id];
           const srcVal = d?.source_text ?? seg.source_text;
@@ -403,42 +386,34 @@ export function ReviewSegmentsPanel({
           return (
             <div
               key={seg.segment_id}
-              className="apple-card relative overflow-hidden rounded-2xl p-3.5 transition"
-              style={{
-                borderColor: isCurrent
-                  ? "var(--accent)"
+              className={`apple-card relative overflow-hidden rounded-2xl p-4 transition ${
+                isCurrent
+                  ? "border-[#007AFF] ring-2 ring-[#007AFF]/20"
                   : isUnsaved
-                    ? "var(--accent-ring)"
-                    : "var(--border-subtle)",
-                boxShadow: isCurrent ? "0 0 0 2px var(--accent-soft)" : undefined,
-              }}
+                    ? "border-[#007AFF]/50"
+                    : ""
+              }`}
             >
               {/* Active playback accent indicator bar */}
               {isCurrent && (
-                <div
-                  className="absolute inset-y-2.5 left-0 w-[3px] rounded-r-full"
-                  style={{ background: "var(--accent)" }}
-                />
+                <div className="absolute inset-y-3 left-0 w-[3px] rounded-r-full bg-[#007AFF]" />
               )}
 
               {/* Segment Header Row */}
-              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span
-                    className="tabular-nums text-[11.5px] font-semibold"
-                    style={{ color: "var(--text-tertiary)" }}
-                  >
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="tabular-nums text-xs font-bold text-[#86868B] dark:text-[#8E8E93]">
                     #{String(seg.index).padStart(2, "0")}
                   </span>
 
                   <button
                     type="button"
                     onClick={() => onSeekTo(startT)}
-                    className="tabular-nums cursor-pointer rounded-full px-2.5 py-0.5 text-[11.5px] font-medium transition hover:opacity-80"
-                    style={{
-                      background: isCurrent ? "var(--accent-soft)" : "var(--bg-subtle)",
-                      color: isCurrent ? "var(--accent)" : "var(--text-secondary)",
-                    }}
+                    className={`tabular-nums cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition hover:opacity-85 ${
+                      isCurrent
+                        ? "bg-[#EAF4FF] text-[#007AFF] dark:bg-[#007AFF]/20 dark:text-[#409CFF]"
+                        : "bg-black/[0.05] dark:bg-white/[0.08] text-[#6E6E73] dark:text-[#AEAEB2]"
+                    }`}
                     title="点击跳转到视频对应位置"
                   >
                     {formatTimecode(startT)} – {formatTimecode(endT)}
@@ -456,12 +431,7 @@ export function ReviewSegmentsPanel({
                           },
                         }))
                       }
-                      className="cursor-pointer rounded-full px-2.5 py-0.5 text-[11.5px] font-medium outline-none"
-                      style={{
-                        background: "var(--bg-canvas)",
-                        border: "1px solid var(--border-subtle)",
-                        color: "var(--text-secondary)",
-                      }}
+                      className="apple-input cursor-pointer rounded-full px-2.5 py-0.5 text-[11px] font-semibold outline-none"
                     >
                       {speakers.map((sp) => (
                         <option key={sp.speaker_id} value={sp.speaker_id}>
@@ -473,11 +443,11 @@ export function ReviewSegmentsPanel({
 
                   {speedRatio !== null && (
                     <span
-                      className="tabular-nums inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
-                      style={{
-                        background: isFast ? "var(--warning-soft)" : "var(--success-soft)",
-                        color: isFast ? "var(--warning)" : "var(--success)",
-                      }}
+                      className={`tabular-nums inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                        isFast
+                          ? "bg-[#FFF4E5] text-[#B25000] dark:bg-[#FF9500]/20 dark:text-[#FFB340]"
+                          : "bg-[#EAF7ED] text-[#248A3D] dark:bg-[#34C759]/20 dark:text-[#34C759]"
+                      }`}
                       title={
                         isFast
                           ? "译文相对原声窗口略长，可适当精简译文用词降低语速"
@@ -490,18 +460,12 @@ export function ReviewSegmentsPanel({
                   )}
 
                   {isUnsaved && (
-                    <span
-                      className="rounded-full px-2 py-0.5 text-[10.5px] font-medium"
-                      style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
-                    >
+                    <span className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold bg-[#EAF4FF] text-[#007AFF] dark:bg-[#007AFF]/20 dark:text-[#409CFF]">
                       未保存
                     </span>
                   )}
                   {!isUnsaved && isDirty && (
-                    <span
-                      className="rounded-full px-2 py-0.5 text-[10.5px] font-medium"
-                      style={{ background: "var(--warning-soft)", color: "var(--warning)" }}
-                    >
+                    <span className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold bg-[#FFF4E5] text-[#B25000] dark:bg-[#FF9500]/20 dark:text-[#FFB340]">
                       待重配音
                     </span>
                   )}
@@ -513,11 +477,11 @@ export function ReviewSegmentsPanel({
                     <button
                       type="button"
                       onClick={() => togglePlayClip(seg)}
-                      className="flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition"
-                      style={{
-                        background: isClipPlaying ? "var(--accent)" : "var(--bg-subtle)",
-                        color: isClipPlaying ? "#ffffff" : "var(--text-primary)",
-                      }}
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                        isClipPlaying
+                          ? "bg-[#007AFF] text-white shadow-xs"
+                          : "bg-black/[0.05] dark:bg-white/[0.08] text-[#1D1D1F] dark:text-[#E5E5EA] hover:bg-black/[0.08] dark:hover:bg-white/[0.12]"
+                      }`}
                     >
                       {isClipPlaying ? (
                         <Pause className="h-3 w-3 fill-current" />
@@ -536,17 +500,16 @@ export function ReviewSegmentsPanel({
                       disabled={isBusy}
                       onClick={() => void handleSingleRedub(seg.segment_id)}
                       title="仅重新合成此句克隆配音"
-                      className="flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition disabled:opacity-40"
-                      style={{
-                        background: isDirty || isUnsaved ? "var(--accent-soft)" : "var(--bg-canvas)",
-                        color: isDirty || isUnsaved ? "var(--accent)" : "var(--text-secondary)",
-                        border: "1px solid var(--border-subtle)",
-                      }}
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-40 ${
+                        isDirty || isUnsaved
+                          ? "bg-[#EAF4FF] text-[#007AFF] dark:bg-[#007AFF]/20 dark:text-[#409CFF]"
+                          : "apple-subcard text-[#6E6E73] dark:text-[#AEAEB2] hover:text-[#1D1D1F] dark:hover:text-white"
+                      }`}
                     >
                       {isDirty || isUnsaved ? (
                         <RefreshCw className="h-3 w-3" />
                       ) : (
-                        <Check className="h-3 w-3 opacity-60" />
+                        <Check className="h-3 w-3 opacity-70" />
                       )}
                       <span>重配此句</span>
                     </button>
@@ -557,10 +520,7 @@ export function ReviewSegmentsPanel({
               {/* Editable Source & Target Lines */}
               <div className="space-y-2">
                 <div className="flex items-start gap-2.5">
-                  <span
-                    className="mt-2 w-8 shrink-0 text-[11px] font-medium"
-                    style={{ color: "var(--text-tertiary)" }}
-                  >
+                  <span className="mt-2 w-8 shrink-0 text-[11px] font-semibold text-[#86868B] dark:text-[#8E8E93]">
                     原文
                   </span>
                   <AutoGrowTextarea
@@ -574,17 +534,13 @@ export function ReviewSegmentsPanel({
                         },
                       }))
                     }
-                    className="apple-input w-full rounded-xl px-3 py-1.5 text-[13px] leading-relaxed"
-                    style={{ background: "var(--bg-canvas)", color: "var(--text-secondary)" }}
+                    className="apple-input w-full rounded-xl px-3 py-1.5 text-[13px] leading-relaxed text-[#6E6E73] dark:text-[#AEAEB2] outline-none focus:ring-2 focus:ring-[#007AFF]/30"
                   />
                 </div>
 
                 {hasTranslation && (
                   <div className="flex items-start gap-2.5">
-                    <span
-                      className="mt-2 w-8 shrink-0 text-[11px] font-medium"
-                      style={{ color: "var(--accent)" }}
-                    >
+                    <span className="mt-2 w-8 shrink-0 text-[11px] font-semibold text-[#007AFF] dark:text-[#409CFF]">
                       译文
                     </span>
                     <AutoGrowTextarea
@@ -598,7 +554,7 @@ export function ReviewSegmentsPanel({
                           },
                         }))
                       }
-                      className="apple-input w-full rounded-xl px-3 py-1.5 text-[13.5px] font-medium leading-relaxed"
+                      className="apple-input w-full rounded-xl px-3 py-1.5 text-[13px] font-semibold leading-relaxed text-[#1D1D1F] dark:text-white outline-none focus:ring-2 focus:ring-[#007AFF]/30"
                     />
                   </div>
                 )}
@@ -608,10 +564,7 @@ export function ReviewSegmentsPanel({
         })}
 
         {filtered.length === 0 && (
-          <div
-            className="rounded-2xl py-12 text-center text-[13px]"
-            style={{ color: "var(--text-tertiary)" }}
-          >
+          <div className="apple-card rounded-2xl py-12 text-center text-xs text-[#6E6E73] dark:text-[#AEAEB2]">
             没有符合当前筛选条件的台词
           </div>
         )}
